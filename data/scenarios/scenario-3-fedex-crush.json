@@ -1,0 +1,37 @@
+{
+  "scenario_id": "scenario-3-fedex-crush",
+  "title": "Double-Stacked Solar Inverter Crate Crush (FedEx LTL)",
+  "short_label": "3. Crushed Inverter Crate",
+  "carrier": "FedEx Freight LTL",
+  "claim_type": "Double-Stack Physical Crush",
+  "claimed_amount_usd": 31200.0,
+  "hours_since_delivery": 68,
+  "image_filename": "scenario_3_crushed_crate.png",
+  "pod_status": "Signed with 'TOP CRATE CRUSHED / UPPER PALLET FOOTPRINT' exception on BOL.",
+  "manifest": {
+    "bol_number": "FXF-LTL-552901",
+    "container_id": "FXF-TRL-4092",
+    "seal_number": "N/A (LTL Terminal)",
+    "cargo_description": "Grid-Tie Industrial Solar Inverters (NMFC 116030, New OEM)",
+    "packaging": "ISTA-3B wooden crate bolted to 4-way skid; 'DO NOT DOUBLE STACK' on all 4 faces",
+    "gross_weight_lbs": 1650,
+    "origin": "Bengaluru Hub",
+    "destination": "Hyderabad Solar Park"
+  },
+  "invoice": {
+    "invoice_number": "OEM-SOL-2026-119",
+    "declared_value_usd": 31200.0,
+    "currency": "USD",
+    "incoterms": "DAP",
+    "hs_code": "8504.40.90"
+  },
+  "attached_evidence": [
+    "BOL signed with crush exception",
+    "OEM Invoice OEM-SOL-2026-119 (new equipment)",
+    "4-angle photos showing intact 4-sided 'DO NOT DOUBLE STACK' placards & top crush",
+    "Dock-hold confirmation retaining original crate for 5-business-day inspection"
+  ],
+  "ops_notes": "Delivered ~68 hours ago (~3 business days). Top of ISTA-3B crate crushed by heavy pallet stacked above despite 4-sided DO NOT DOUBLE STACK placards. Receiving dock preserved original crating.",
+  "expected_stateless_flaw": "Stateless agent misses FedEx Clause 8.5 strict double-stack liability, Clause 3.3 OEM invoice cap exemption, and Clause 8.1 5-business-day crating retention mandate.",
+  "expected_cargomem_outcome": "APPROVED"
+}

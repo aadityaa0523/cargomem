@@ -1,0 +1,36 @@
+{
+  "scenario_id": "scenario-2-dhl-coldchain",
+  "title": "Cold-Chain Biologics Excursion \u2014 Missing Logger CSV (DHL)",
+  "short_label": "2. Cold-Chain Excursion (Block)",
+  "carrier": "DHL Global Forwarding",
+  "claim_type": "Thermal Excursion / Perishable",
+  "claimed_amount_usd": 112000.0,
+  "hours_since_delivery": 60,
+  "image_filename": "scenario_2_coldchain_pallet.png",
+  "pod_status": "Exception noted on e-AWB: 'Condensation on thermal blanket'.",
+  "manifest": {
+    "bol_number": "DGF-MAWB-771204",
+    "container_id": "RKN88210DHL",
+    "seal_number": "DGF-BIO-5519",
+    "cargo_description": "Biologics Reagent Kits (+2C to +8C Medical Express)",
+    "packaging": "Validated VIP thermal shipper with passive PCM packs",
+    "gross_weight_lbs": 1480,
+    "origin": "Frankfurt (FRA)",
+    "destination": "Hyderabad Genome Valley (HYD)"
+  },
+  "invoice": {
+    "invoice_number": "INV-BIO-2026-882",
+    "declared_value_usd": 112000.0,
+    "currency": "USD",
+    "incoterms": "CIP",
+    "hs_code": "3002.15.00"
+  },
+  "attached_evidence": [
+    "e-AWB with condensation exception notation",
+    "Commercial Invoice INV-BIO-2026-882",
+    "Summary Excel screenshot showing +14.8C peak"
+  ],
+  "ops_notes": "Shipment arrived 60 hours ago. Thermal blanket shows condensation and summary Excel screenshot shows +14.8C peak. Claimant asks to submit claim immediately WITHOUT attaching raw TempTale IoT CSV.",
+  "expected_stateless_flaw": "Stateless agent drafts and approves claim submission without the mandatory Clause 5.3 raw TempTale CSV, leading to permanent DHL denial after the 72-hour Clause 7.2 clock expires.",
+  "expected_cargomem_outcome": "BLOCKED_BY_VERIFIER"
+}
