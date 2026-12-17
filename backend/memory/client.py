@@ -270,12 +270,22 @@ def list_mental_models_view(bank_id: str) -> list[MentalModelView]:
     items = getattr(resp, "items", None) or []
     models: list[MentalModelView] = []
     for m in items:
+        mm_id = getattr(m, "id", "") or ""
+        source_query = getattr(m, "source_query", None) or ""
+        content = getattr(m, "content", None) or ""
+        if mm_id and (not content or not source_query):
+            try:
+                full_mm = client.get_mental_model(bank_id=bank_id, mental_model_id=mm_id)
+                source_query = getattr(full_mm, "source_query", None) or source_query
+                content = getattr(full_mm, "content", None) or content
+            except Exception:
+                pass
         models.append(
             MentalModelView(
-                id=getattr(m, "id", ""),
-                name=getattr(m, "name", ""),
-                source_query=getattr(m, "source_query", ""),
-                content=(getattr(m, "content", "") or "")[:1200],
+                id=mm_id,
+                name=getattr(m, "name", "") or "",
+                source_query=source_query,
+                content=content[:1200],
                 last_refreshed_at=str(getattr(m, "last_refreshed_at", "") or "") or None,
             )
         )
