@@ -8,6 +8,16 @@ A screenshot shows a temperature spike. The contract requires the raw logger CSV
 
 [Run locally](#run-locally) · [Try the case](#try-the-case) · [4/4 live memory trials](data/memory_fresh.json) · [19/20 offline policy checks](data/benchmark_results.json) · [Engineering story](article.md)
 
+## One shipment. Three histories.
+
+[Open Flight test locally](http://127.0.0.1:8174/#flight) after startup. Ask a reviewer to shuffle the histories and predict which warehouse should receive **no extra request**.
+
+![Flight test with three histories for one Frankfurt to Hyderabad shipment](flight.png)
+
+The test checks three fresh lanes, saves two different synthetic denials and repeats the original queries without a denial reason. One lane should ask for a UTC offset, another for the logger serial, and the untouched lane should return zero facts. Inspect the source IDs or download the full audit. Live mode writes two records to Hindsight per run. Rehearsal stays local.
+
+[Recorded Hindsight run](data/flight.json) · All three checks passed in this one synthetic experiment. Run `python frontend/flight_smoke.py` after building to test the failure case. It inserts a false match on the untouched lane and checks that the score drops to two.
+
 ![CargoMem claims desk with shipment, evidence request and memory inspector](claims-desk.png)
 
 ## Try the case

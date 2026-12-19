@@ -2,6 +2,7 @@ import './desk.css'
 import { useEffect, useRef, useState } from 'react'
 import {
   BarChart3,
+  Plane,
   Layers3,
   Workflow,
   Settings2,
@@ -13,6 +14,7 @@ import {
   X,
 } from 'lucide-react'
 import { BenchmarkTab } from './components/BenchmarkTab'
+import { Flight } from './components/Flight'
 import { HindsightInspectorPanel } from './components/HindsightInspectorPanel'
 import { ScenarioTriggerPanel, ClaimForm, MemoryForm } from './components/ScenarioTriggerPanel'
 import { SplitVerdictPanel } from './components/SplitVerdictPanel'
@@ -25,13 +27,16 @@ const tabs = [
   { key: 'claims', label: 'Claims desk', icon: Layers3 },
   { key: 'replay', label: 'Memory replay', icon: Workflow },
   { key: 'benchmark', label: 'Benchmark', icon: BarChart3 },
+  { key: 'flight', label: 'Flight test', icon: Plane },
 ] as const
 type Health = { hindsight_configured: boolean; groq_configured: boolean }
 type View = (typeof tabs)[number]['key']
 type Popup = 'claim' | 'settings' | 'note' | 'queue' | null
 
 export default function App() {
-  const [view, setView] = useState<View>('claims')
+  const [view, setView] = useState<View>(() =>
+    window.location.hash === '#flight' ? 'flight' : 'claims',
+  )
   const [popup, setPopup] = useState<Popup>(null)
   const [health, setHealth] = useState<Health>()
   const [queue, setQueue] = useState<ScenarioItem[]>([])
@@ -69,12 +74,19 @@ export default function App() {
   const close = () => setPopup(null)
   function navigate(v: View) {
     setView(v)
+    if (v === 'flight' || window.location.hash === '#flight') {
+      const url = new URL(window.location.href)
+      url.hash = v === 'flight' ? 'flight' : ''
+      window.history.replaceState(window.history.state, '', url)
+    }
     window.scrollTo(0, 0)
   }
-  async function run(item: ScenarioItem, destination: View = 'claims', clear = false) {
+  async function run(item: ScenarioItem, destination: View | null = 'claims', clear = false) {
     const token = ++current.current
-    close()
-    navigate(destination)
+    if (destination) {
+      close()
+      navigate(destination)
+    }
     setBusy(true)
     setClaim(item)
     setResult(undefined)
@@ -99,6 +111,14 @@ export default function App() {
     }
   }
   useEffect(() => {
+    function onHashChange() {
+      setView(window.location.hash === '#flight' ? 'flight' : 'claims')
+      window.scrollTo(0, 0)
+    }
+    window.addEventListener('hashchange', onHashChange)
+    return () => window.removeEventListener('hashchange', onHashChange)
+  }, [])
+  useEffect(() => {
     let active = true
     api<Health>('health')
       .then((h) => active && setHealth(h))
@@ -111,7 +131,7 @@ export default function App() {
         if (!active) return
         scenarios.sort((a, b) => Number(b.scenario_id === cold) - Number(a.scenario_id === cold))
         setQueue(scenarios)
-        if (scenarios.length && !current.current) run(scenarios[0])
+        if (scenarios.length && !current.current) run(scenarios[0], null)
       })
       .catch(() => active && setError('Cannot load the claim queue. Check the API and reload.'))
     return () => {
@@ -162,6 +182,7 @@ export default function App() {
             {tabs.map(({ label, key, icon: Icon }) => (
               <button
                 key={key}
+                className={key === 'flight' ? 'flightTab' : undefined}
                 onClick={() => navigate(key)}
                 aria-current={view === key ? 'page' : undefined}
               >
@@ -248,6 +269,9 @@ export default function App() {
           )}
         </div>
         {view === 'benchmark' && <BenchmarkTab report={report} />}
+        <div hidden={view !== 'flight'}>
+          <Flight cloud={cloud} />
+        </div>
       </main>
       {popup === 'queue' && (
         <Modal name="Select a claim" close={close}>

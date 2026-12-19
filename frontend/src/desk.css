@@ -16,6 +16,33 @@
 .connection {
   font-size: 12px;
 }
+.top nav button {
+  white-space: nowrap;
+  flex: none;
+}
+.top .flightTab {
+  color: #ae390b;
+  font-weight: 650;
+  isolation: isolate;
+}
+.flightTab::before {
+  content: '';
+  position: absolute;
+  inset: calc(50% - 16px) -7px;
+  background: #fff1e8;
+  border-radius: 8px;
+  z-index: -1;
+}
+.flightTab:hover::before,
+.flightTab[aria-current]::before {
+  background: #ffe1cf;
+}
+@media (min-width: 916px) and (max-width: 1240px) {
+  .top nav {
+    gap: 18px;
+    padding-left: 10px;
+  }
+}
 .summaryV2 {
   position: relative;
   overflow: hidden;
@@ -716,9 +743,46 @@
 .request .good {
   font-size: 13px;
 }
-@media (max-width: 800px) {
+@media (max-width: 915px) {
   :root {
     --top: 108px;
+  }
+  .topInner {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: 60px 47px;
+    padding-right: 0;
+  }
+  .topTools {
+    margin-right: 15px;
+    gap: 5px;
+  }
+  .top nav {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    min-width: 0;
+    overflow-x: auto;
+    justify-content: safe space-evenly;
+    padding: 0 10px;
+    gap: 10px;
+  }
+  .top nav button[aria-current]::after {
+    bottom: 0;
+  }
+}
+@media (max-width: 500px) {
+  .top nav button:not(.flightTab) svg {
+    display: none;
+  }
+  .top .flightTab svg {
+    display: block;
+    width: 14px;
+  }
+  .top nav button {
+    font-size: clamp(11px, 3vw, 12.5px);
+  }
+  .flightTab::before {
+    inset-inline: -5px;
   }
 }
 
