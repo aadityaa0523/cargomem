@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import re
 import time
-from functools import lru_cache
+from functools import wraps
+from threading import local
 from typing import Any
 
 from hindsight_client import Hindsight
@@ -76,16 +77,35 @@ def redact_secrets(text: str, location: str = "ops_notes") -> tuple[str, list[Se
     return sanitized, events
 
 
-@lru_cache(maxsize=1)
+_worker = local()
+
+
+def memory_session(fn):
+    """Create and close the SDK client on the same synchronous worker thread."""
+    @wraps(fn)
+    def run(*args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            client = getattr(_worker, "client", None)
+            if client is not None:
+                del _worker.client
+                client.close()
+    return run
+
+
 def get_hindsight_client() -> Hindsight:
+    if hasattr(_worker, "client"):
+        return _worker.client
     settings = get_settings()
     if not settings.hindsight_api_key:
         raise RuntimeError("HINDSIGHT_API_KEY is missing in .env")
-    return Hindsight(
+    _worker.client = Hindsight(
         base_url=settings.hindsight_base_url,
         api_key=settings.hindsight_api_key,
         timeout=45.0,
     )
+    return _worker.client
 
 
 def _extract_clause_and_page(text: str, explicit_page: int | None = None) -> tuple[str | None, int | None]:
@@ -125,7 +145,18 @@ def search_kb(query: str, budget: str = "mid") -> tuple[list[HindsightCitation],
     return citations, latency_ms
 
 
-def recall_memories(bank_id: str, query: str, budget: str = "mid") -> tuple[list[RecalledExperience], int]:
+def _is_training_record(item: Any) -> bool:
+    """A lane replay must never become evidence in a normal claim."""
+    return (
+        str(getattr(item, "document_id", "")).startswith("training-denial-")
+        or getattr(item, "context", "") == "synthetic_claim_denial"
+        or any(str(t).startswith("training-lane:") for t in getattr(item, "tags", None) or [])
+    )
+
+
+def recall_memories(
+    bank_id: str, query: str, budget: str = "mid", *, carrier_tag: str | None = None, claim_tag: str | None = None,
+) -> tuple[list[RecalledExperience], int]:
     """Fast 4-way parallel recall (semantic, BM25, graph, temporal)."""
     client = get_hindsight_client()
     t0 = time.perf_counter()
@@ -134,10 +165,13 @@ def recall_memories(bank_id: str, query: str, budget: str = "mid") -> tuple[list
         query=query,
         budget=budget,
         max_tokens=2048,
+        **({"tags": [t for t in (carrier_tag, claim_tag) if t], "tags_match": "all_strict"} if carrier_tag else {}),
     )
     latency_ms = int((time.perf_counter() - t0) * 1000)
     experiences: list[RecalledExperience] = []
     for r in (resp.results or [])[:8]:
+        if _is_training_record(r):
+            continue
         experiences.append(
             RecalledExperience(
                 id=getattr(r, "id", None),
@@ -158,6 +192,8 @@ def reflect_adjudication(
     context: str | None = None,
     response_schema: dict[str, Any] | None = None,
     budget: str = "low",
+    *,
+    carrier_tag: str | None = None, claim_tag: str | None = None,
 ) -> tuple[Any, list[HindsightCitation], int]:
     """Run Hindsight reflect() with linked KB authority and verified based_on citations."""
     client = get_hindsight_client()
@@ -170,11 +206,15 @@ def reflect_adjudication(
         max_tokens=2048,
         response_schema=response_schema,
         include_facts=True,
+        **({"tags": [t for t in (carrier_tag, claim_tag) if t], "tags_match": "all_strict"} if carrier_tag else {}),
     )
     latency_ms = int((time.perf_counter() - t0) * 1000)
     citations: list[HindsightCitation] = []
     based_on = getattr(resp, "based_on", None)
     if based_on and getattr(based_on, "memories", None):
+        # Removing a citation alone would leave its influence in the synthesis.
+        if any(_is_training_record(mem) for mem in based_on.memories):
+            raise ValueError("Excluded a reflection that used training data.")
         for mem in based_on.memories[:6]:
             text = getattr(mem, "text", "") or ""
             clause, page = _extract_clause_and_page(text)

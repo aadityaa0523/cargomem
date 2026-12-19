@@ -108,6 +108,16 @@ class HindsightInspectorPayload(BaseModel):
     kb_search_latency_ms: int = 0
 
 
+class LoggerReport(BaseModel):
+    readings: int
+    temperatures_c: list[float]
+    serial: str
+    peak_c: float
+    excursion_minutes: int
+    start: str
+    end: str
+
+
 class SplitAdjudicationResponse(BaseModel):
     scenario_id: str
     title: str
@@ -119,16 +129,18 @@ class SplitAdjudicationResponse(BaseModel):
     stateless: AdjudicationSideResult
     cargomem: AdjudicationSideResult
     hindsight_inspector: HindsightInspectorPayload
+    logger_report: LoggerReport | None = None
     human_approval_required: bool = True
     packet_id: str
 
 
 class AdjudicateRequest(BaseModel):
     scenario_id: str | None = None
+    logger_csv: str | None = None
     carrier: str | None = None
     claim_type: str | None = None
-    claimed_amount_usd: float | None = None
-    hours_since_delivery: int | None = None
+    claimed_amount_usd: float | None = Field(None, gt=0, allow_inf_nan=False)
+    hours_since_delivery: int | None = Field(None, ge=0)
     pod_status: str | None = None
     manifest: dict[str, Any] | None = None
     invoice: dict[str, Any] | None = None

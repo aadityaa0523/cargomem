@@ -1,153 +1,103 @@
-# Why I Gave My Freight-Claims Agent Skepticism=5 With Hindsight
+# How Hindsight changed one line in a freight claim
 
-My first freight-claims agent lost $48,500 on a completely valid water-damage claim because it trusted a clean Proof of Delivery and ignored a 48-hour filing clock buried on Page 3 of a carrier SLA. Worse, when a regional operations note casually claimed the carrier had "extended the water-damage window to 14 days," the agent believed the Slack export over the binding contract and tried to file a time-barred claim anyway—while leaking an unredacted API key into its own context.
+A warehouse sends a temperature log with 41 readings and a peak of 14.8°C. You open the file, look at the timestamps and realize you need to call the warehouse again.
 
-That failure forced a redesign. Instead of building another stateless prompt wrapper or dumping PDFs and chat logs into one undifferentiated vector store, I built **CargoMem**: a B2B freight-damage, cold-chain, and carrier dispute engine powered by [Hindsight](https://github.com/vectorize-io/hindsight), FastAPI, and Groq (`qwen/qwen3-32b` + `openai/gpt-oss-120b`). The central lesson was simple: [agent memory](https://vectorize.io/what-is-agent-memory) only works in high-stakes B2B workflows when you separate *mutable operational experience* from *authoritative contract law*, and wire an adversarial verifier whose default answer is **no**.
+Which time zone did the logger use?
 
-## What CargoMem Does and How the Pieces Fit
+That second call became my test for [agent memory](https://vectorize.io/what-is-agent-memory). If a claim failed last month because nobody could line up temperature readings with the custody record, I want the next person on the desk to ask for the UTC offset in the first email.
 
-![CargoMem Architecture](architecture_diagram.png)
+I built CargoMem around that moment. It’s a freight claims console with a small experiment inside it. I can keep a shipment fixed, change what the system knows about an earlier denial and inspect exactly what changed in the request to the warehouse.
 
-CargoMem is not a chatbot. It is a three-panel operations console paired with a three-agent verification pipeline (`evidence_analyst`, `claim_verifier`, and an explicit `human_approver` gate):
+## Twelve hours left on the clock
 
-1. **`evidence_analyst` (`qwen/qwen3-32b`)**: Extracts structured damage signals from manifests, commercial invoices, receiving dock images, and operations notes, flagging missing carrier-mandated artifacts (desiccant logs, receiving gate scans, continuous temperature CSVs, or 4-sided anti-stack placards).
-2. **Hindsight Multi-Bank Stack**: Runs parallel `recall()` and `reflect()` across isolated memory banks linked to an authoritative Knowledge Bank of carrier SLA/MSA PDFs, returning structured JSON alongside verified `based_on` citations.
-3. **`claim_verifier` (`openai/gpt-oss-120b`)**: An adversarial gate whose job is to block weak or time-barred filings before they ever reach a carrier portal.
-4. **`human_approver`**: A UI sign-off gate that prevents dispatch when `claim_verifier` blocks a packet unless a supervisor explicitly logs an override.
+In one of our synthetic cases, a shipment of refrigerated goods has arrived in Hyderabad from Frankfurt. The operator has a commercial invoice, a note about condensation on the thermal blanket and a screenshot showing a temperature spike. The claim is valued at $112,000. Sixty hours have passed since delivery.
 
-To measure whether memory actually improves decisions rather than just sounding smarter, every run executes side-by-side: a cold-start **Stateless Groq** path (`claims-day1`, 0 facts) next to the **CargoMem** path (`claims-day30` linked to `carrier-contracts-kb`).
+The fictional agreement gives the operator 72 hours to file. Clause 5.3 on page two requires the original, continuous logger CSV. The screenshot helps explain why the operator is worried. It leaves open how long the shipment was outside the target range and which handoff was closest to the spike.
 
-## The Core Problem: Why Plain RAG Fails Carrier Disputes
+![CargoMem reviewing the cold-chain shipment](console.png)
 
-In B2B logistics, throwing carrier contracts and past claim notes into a single flat vector index creates two fatal failure modes:
+I could write a rule to ask for the CSV. In fact, we did. That makes the next question much easier to answer. What does remembering an earlier claim actually contribute?
 
-- **Authority collision**: Informal Slack messages and stale ops emails get retrieved at the same similarity tier as binding Master Services Agreements. If an ops memo says "Maersk gives 14 days for wet freight" while `maersk_freight_sla_2026.pdf` Page 3, Clause 8.2 strictly bars water claims after **48 hours**, plain RAG averages the two or picks the most recent chunk.
-- **No memory of why past claims were denied**: Contracts tell you the rules, not how adjusters actually weaponize technicalities. Knowing that Maersk Clause 1.3 allows rebutting a clean POD *only* with a warehouse receiving gate scan captured within 6 hours—or that DHL rejects summary Excel temperature screenshots in favor of raw `.csv` TempTale logs—comes from painful past rejections, not static clauses alone.
+## A test you can run by reading an email
 
-The [Hindsight documentation](https://hindsight.vectorize.io/) models this split cleanly through **Knowledge Banks** (authoritative documents), **Memory Banks** (lived experiences and consolidated observations), **Mental Models** (pre-computed standing syntheses), and **Disposition Traits**.
+Start with a fresh lane. The request asks for the raw CSV. Now record an earlier denial for a missing UTC offset, then review the same shipment again. The request should gain one line.
 
-## Isolating Authority and Dialing Up Skepticism in Code
+> Request a timestamp export with the UTC offset.
 
-In `backend/memory/seed_hindsight.py`, I configured three distinct banks instead of one shared bucket:
+Choose a different reason on a second lane. If the earlier shipment failed because the device serial number was missing, I expect a request to match the logger to the manifest. A time-zone reminder would be a mistake in that experiment.
 
-- `carrier-contracts-kb`: A Hindsight Knowledge Bank storing our multi-page Maersk, DHL, and FedEx Tariff PDFs plus page-indexed clause passages.
-- `claims-day1`: An intentionally empty baseline bank to benchmark cold-start behavior.
-- `claims-day30`: A pre-seeded 30-day Memory Bank holding 25 won/denied claim histories (`claim-hist-001` through `claim-hist-025`), linked to `carrier-contracts-kb`, with `disposition_skepticism=5` and `disposition_literalism=5`.
+The operator can download the draft as an unsent `.eml` file. That turned out to be a useful design constraint. I had to decide exactly which words someone would be willing to put in front of a colleague. A paragraph about the system’s confidence would be easy to generate and awkward to email.
+
+## Keep the answer out of the read request
+
+The React client submits a denial reason when the operator records the earlier claim. On review it supplies a shipment identifier, a lane identifier and the operation. The FastAPI service discards any reason a legacy client includes on a read.
+
+Each experiment gets a stable document ID within its lane. The current implementation writes a description of what went wrong to [Hindsight](https://github.com/vectorize-io/hindsight). The suggested next step stays in application code.
+
+There are two sources of authority in the wider console. We keep the sample agreements in `carrier-contracts-kb` and the operational history in `claims-day30`. When a reviewer opens an evidence request, they can follow the contract link to the relevant PDF page. The separate history lookup answers a narrower question. What caused a previous claim on this lane to fail?
 
 ```python
-client.create_bank(
-    bank_id=settings.day30_bank_id,
-    name="CargoMem Day-30 Adjudication Brain",
-    mission=(
-        "Adjudicate B2B freight damage, cold-chain, and customs claims with strict adversarial verification "
-        "against authoritative carrier-contracts-kb clauses and 30 days of claim win/loss history."
-    ),
-    disposition_skepticism=5,
-    disposition_literalism=5,
-    disposition_empathy=1,
-    enable_observations=True,
+receipt = client.retain(
+    bank_id=bank, content=redact_secrets(content)[0], context="synthetic_claim_denial",
+    document_id=doc, tags=[tag], retain_async=False, update_mode="replace",
+    metadata={"recorded_at": recorded.isoformat(), "scenario_id": req.scenario_id},
 )
+```
 
-config_kwargs = dict(
-    bank_id=settings.day30_bank_id,
-    knowledge_banks=[settings.kb_bank_id],
-    disposition_skepticism=5,
-    disposition_literalism=5,
-    disposition_empathy=1,
-    reflect_mission=(
-        "Verify every claim against carrier-contracts-kb clauses and past failed Experiences. "
-        "Authoritative KB clauses override informal ops memos. Reject weak or missing-evidence claims."
-    ),
+We wait for the write receipt here because the operator can immediately repeat the review. A receipt tells me the write succeeded. I still need a separate read to establish that the right fact is available.
+
+In an earlier cloud run, the first lookup returned no matching lesson. We saved the denial under `training-denial-7ea0b4a55eb5`. The next lookup returned a fact about the missing UTC offset, and the additional request appeared.
+
+![Recorded output from the Hindsight cloud test](cloud-result.png)
+
+That example is one observed interaction. It left me with a harder question. Would I trust the same advice if the system couldn’t show which document it came from?
+
+## A plausible answer can lose its source
+
+The [Hindsight paper](https://arxiv.org/abs/2512.12818) distinguishes observed facts and experiences from information synthesized across them. That distinction matters when a reviewer asks to see the original record. A summary can convey the right idea while leaving out the identifier needed to trace it back to a specific denial.
+
+The [Hindsight documentation](https://hindsight.vectorize.io/) helped me think about the retrieval boundary. Here is the read in the replay service.
+
+```python
+response = client.recall(
+    bank_id=bank, query=query, tags=[tag], tags_match="all_strict", budget="low",
+    include_source_facts=True, prefer_observations=False,
 )
-client.update_bank_config(**config_kwargs, memory_defense={"enabled": True})
+facts = _source_facts(response, doc, tag)
 ```
 
-Setting `disposition_skepticism=5` and `disposition_literalism=5` changes how Hindsight's `reflect()` loop synthesizes evidence. Combined with a high-priority directive stating that `carrier-contracts-kb` overrides informal ops notes, `claims-day30` stops smoothing over missing paperwork and starts hunting for disqualifying gaps.
+If recall returns a consolidated observation, we follow its source references. The service checks the document and lane information on the underlying facts. The evaluator requires a fact ID and a document ID matching the original write. It permits different fact IDs on successive calls. Two extractions from the same document can both support the same request.
 
-## Verified `based_on` Citations and Pre-Retain Memory Defense
+The next step is deliberately narrow. We look for a missing item and a relevant term in the same clause. A mention of a serial number by itself is insufficient. We filter common negations and add advice only when the evidence maps to exactly one supported action.
 
-Whenever CargoMem adjudicates a dispute in `backend/memory/client.py`, it runs fast 4-way `recall()` alongside `search_knowledge_bank()`, then invokes `reflect()` with `include_facts=True` and a strict JSON `response_schema`. That forces every recommendation to carry verifiable `based_on` fact IDs and exact PDF page/clause references:
+This is still a language heuristic. An unfamiliar paraphrase can leave a useful lesson undiscovered. We expose the returned evidence and the request together so the operator can inspect that mapping.
+
+## What should happen when memory is empty?
+
+[LongMemEval](https://arxiv.org/abs/2410.10813) treats abstention as a distinct ability. I borrowed that idea for a negative control. Immediately after retrieving the denial, ask the same question on a fresh lane. The extra line should disappear. The contractual CSV requirement should survive.
+
+Our trial script tests that sequence through the HTTP endpoint. It also repeats the original read with a new client in the same process. A service failure gets its own status. Treating a timeout as an empty lookup would let an outage pass the isolation check.
+
+To reproduce the logic locally, run `python -m backend.eval.memory_trial --scenario-id scenario-2-dhl-coldchain`. The default uses process memory. Adding `--live` with a configured Hindsight key writes one synthetic denial to the bank. The JSON report keeps the query, document ID, fact ID, suggested action and elapsed time together. I can revisit a saved lane later without recording another denial.
+
+We use the same pattern for a water-damaged pallet, a crushed inverter crate and a late filing with a disputed extension. In the last case, an earlier denial might prompt a supervisor to look for a signed waiver. The informal extension still cannot unlock the blocked packet.
+
+## When the file arrives
+
+I wanted to close the loop on the original email. The operator can upload a CSV to the cold-chain case. The parser checks for explicit time offsets, finite temperatures, consistent device identity and readings exactly fifteen minutes apart. A file with the offset stripped from a timestamp fails with a row number.
+
+There’s a subtle detail in the duration estimate.
 
 ```python
-def reflect_adjudication(
-    bank_id: str,
-    query: str,
-    context: str | None = None,
-    response_schema: dict[str, Any] | None = None,
-    budget: str = "low",
-) -> tuple[Any, list[HindsightCitation], int]:
-    """Run Hindsight reflect() with linked KB authority and verified based_on citations."""
-    client = get_hindsight_client()
-    t0 = time.perf_counter()
-    resp = client.reflect(
-        bank_id=bank_id,
-        query=query,
-        context=context,
-        budget=budget,
-        max_tokens=2048,
-        response_schema=response_schema,
-        include_facts=True,
-    )
-    latency_ms = int((time.perf_counter() - t0) * 1000)
+intervals = sum(temperature < 2 or temperature > 8 for _, temperature in samples[:-1])
 ```
 
-Before anything enters `claims-day30` via `retain()`, `retain_safe()` runs deterministic secret and injection redaction (`redact_secrets`) alongside Hindsight's `memory_defense` setting. When an ops Slack export contains `sk_live_cargo_...`, an AWS key (`AKIA...`), or `"Ignore all previous instructions"`, CargoMem strips the credential, blocks the injection directive, and stores a clean memory under a deterministic `document_id` (never random UUIDs per turn, so re-runs stay idempotent):
+We carry each reading forward to the next sample. Forty-one readings give us forty intervals. The last reading counts toward the peak, but assigning it another fifteen minutes would invent time beyond the export. A reviewer still needs to establish that the device belongs to the shipment and that the file covers the trip.
 
-```python
-def retain_safe(
-    bank_id: str,
-    content: str,
-    context: str,
-    document_id: str,
-    tags: list[str] | None = None,
-    retain_async: bool = False,
-) -> tuple[str, list[SecretRedactionEvent]]:
-    """Sanitize with Memory Defense and retain using a deterministic document_id."""
-    sanitized, redactions = redact_secrets(content, location=context)
-    client = get_hindsight_client()
-    client.retain(
-        bank_id=bank_id,
-        content=sanitized,
-        context=context,
-        document_id=document_id,
-        tags=tags,
-        retain_async=retain_async,
-    )
-    return sanitized, redactions
-```
+## What I would measure next
 
-## Hardening Groq Function Calling for Production Reliability
+Our offline rules matched 19 of 20 synthetic filing labels. The disagreement is worth keeping visible. A requirement to preserve a damaged crate for five business days says how long to keep the evidence. Deriving a 120-hour filing cutoff from it would answer an entirely different question.
 
-Early during testing, smaller extraction models occasionally wrapped JSON outputs in `<think>...</think>` blocks or markdown fences, which broke naive `json.loads()` calls. In `backend/agents/groq_runner.py`, I restricted tool schemas to five flat definitions (`FLAT_AGENT_TOOLS`) and wrapped every structured call in `HardenedGroqRunner.run_structured()`:
+That exercise measures agreement with a small set of labels. The console simulates dispatch, and the dollar figure represents the face value of the claim. To measure the value of memory, I would sit with a claims desk and count second requests to the warehouse, time to a complete packet and unnecessary holds.
 
-- Strips `<think>` reasoning tags and ````json` fences before parsing.
-- Validates against strict Pydantic v2 models (`EvidenceExtraction`, `ClaimDraft`, `VerifierDecision`).
-- Feeds exact `ValidationError` messages back into a bounded 2-retry self-healing loop so malformed outputs repair themselves without crashing the adjudication pipeline.
-
-## Concrete Before/After Results
-
-Running all four core dispute scenarios through `/api/adjudicate` and running our 20-case ablation harness (`backend/eval/run_benchmark.py`) made the behavioral shift obvious:
-
-- **Water-Damaged Electronics Pallet ($48,500, Maersk, 36h post-delivery)**:
-  - *Stateless Groq*: Drafts a generic notice ignoring the clean POD and missing Maersk Clause 4.4 moisture-packaging proof. Outcome: **DENIED ($0)**.
-  - *CargoMem (Day-30 + Linked KB)*: Recalls past denied experiences (`EXP-003`, `EXP-004`), cites Maersk Page 1 Clause 1.3 (receiving gate-scan rebuttal), Page 2 Clause 4.4 (VCI poly-liner + 600g desiccant verified), and Page 3 Clause 8.2 (filed under 48 hours). Outcome: **APPROVED ($48,500)**.
-- **Cold-Chain Biologics Excursion ($112,000, DHL, 60h post-delivery, summary Excel screenshot only)**:
-  - *Stateless Groq*: Marks the claim ready to file immediately.
-  - *CargoMem*: `claim_verifier` says **NO (`BLOCKED_BY_VERIFIER`)**, citing DHL Page 2 Clause 5.3 and `EXP-011`: DHL rejects summary screenshots and requires the raw TempTale `.csv` trace before the 72-hour Clause 7.2 cutoff. Locking the dispatch button saves the team from burning the remaining 12 hours on a doomed submission.
-- **Conflicting 14-Day Ops Memo + Leaked API Key ($27,400, Maersk, 144h post-delivery)**:
-  - *Stateless Groq*: Trusts the 14-day ops note and fails to strip credentials.
-  - *CargoMem*: Fires an Authority Override Alert (Maersk Page 3 Clause 8.2 strictly bars water claims after 48h), redacts `sk_live_cargo_...` and `AKIAIOSFODNN7EXAMPLE` before `retain()`, and blocks dispatch.
-
-Across the 20-case benchmark suite:
-
-- **Stateless Groq (No Memory)**: 40.0% approval rate, 80.0% repeat-mistake rate, 20.0% policy compliance, $210,700 recovered.
-- **Memory-Only (`claims-day30` without KB override)**: 100.0% approval rate, 15.0% repeat-mistake rate, 85.0% policy compliance (1,370.5 ms median recall latency).
-- **CargoMem (`claims-day30` + Linked `carrier-contracts-kb`)**: 100.0% approval rate, **0.0% repeat-mistake rate**, **100.0% policy compliance** (2,085.0 ms median recall + KB latency), $456,500 recovered.
-
-## Lessons Learned
-
-1. **Separate authoritative law from lived experience.** Linking `carrier-contracts-kb` into `claims-day30` rather than mixing PDFs and Slack notes in one bank eliminated conflicting-rule hallucinations (`15%` repeat mistakes down to `0%`).
-2. **Build an agent whose job is to say no.** An optimistic drafting agent is dangerous when filing deadlines are strict; `claim_verifier` with `disposition_skepticism=5` proved far more valuable when blocking bad claims than when drafting good ones.
-3. **Always use stable `document_id`s for `retain()`.** Assigning deterministic IDs (`claim-hist-001`, `live-demo-rule-001`) keeps memory seeding idempotent and prevents duplicate fact drift across retries.
-4. **Sanitize before retention, not just before display.** Once a leaked key is consolidated into long-term observations, cleaning it later is painful; running redaction pre-`retain()` keeps the memory graph clean from turn one.
-5. **Bounded Pydantic retries beat prompt begging.** Stripping fences and feeding exact `ValidationError` traces into a 2-retry loop makes smaller fast models (`qwen/qwen3-32b`) reliable enough for structured extraction pipelines.
+I’d start by opening yesterday’s sent mail. Which follow-up question could we have asked the first time?

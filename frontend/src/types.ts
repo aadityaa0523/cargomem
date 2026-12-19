@@ -120,7 +120,18 @@ export interface HindsightInspectorPayload {
   kb_search_latency_ms: number
 }
 
+export interface LoggerReport {
+  readings: number
+  temperatures_c: number[]
+  serial: string
+  peak_c: number
+  excursion_minutes: number
+  start: string
+  end: string
+}
+
 export interface SplitAdjudicationResponse {
+  logger_report?: LoggerReport | null
   scenario_id: string
   title: string
   carrier: string

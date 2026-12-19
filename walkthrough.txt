@@ -1,0 +1,14 @@
+Hi, we're the team behind Cargo Mem. A warehouse has twelve hours left on a hundred and twelve thousand dollar claim. I'd like to show you how one earlier mistake can change the very next email.
+This is a synthetic shipment from Frankfurt to Hyderabad. The screenshot shows a peak of fourteen point eight degrees. It cannot tell us how long the temperature was outside the agreed range.
+Without a lesson from this route, our draft asks for a continuous logger file. That comes straight from the sample contract. Now imagine we get the file back, and its timestamps have no time zone. We've lost another round trip.
+Let's record that earlier denial. Here you could choose the missing serial number instead. I'll choose the time offset. Only the past incident goes to Hindsight. The current shipment stays exactly the same.
+Now look at the new line. Ask for the time offset in the export. The application reads the recalled fact and maps it to a specific request. The sample contract still requires the original file.
+Here is the history of that change. A document identifier connects the fact to the original denial. This is a real Hindsight lookup. The next review does not receive the reason I selected.
+Here's a way to challenge the result. Check a different lane. It should have no extra request, even though we just stored the first denial. That is our negative control.
+The operator can now export an email draft with both requirements. Nothing is sent automatically. The audit file records the evidence behind the change.
+Let's go further. The warehouse sends us an export. First I'll test a file missing precisely the detail our agent asked for. The validator rejects it and tells us which row to fix.
+Now I'll attach a complete sample. The server checks a single device, explicit time offsets, and fifteen minute intervals. The carrier review runs again with the new evidence.
+Forty one readings. An estimated ninety minutes outside the two to eight degree range. Move along the chart to inspect individual readings. We can now review the packet, but the operator must still verify the device and trip coverage.
+We tested this on four synthetic shipments with live Hindsight. Our first run exposed a problem. Some summaries lost the link to their original documents. We fixed the retrieval path and repeated the experiment on new lanes.
+All four fresh trials passed, including the unrelated lane checks. The separate offline rules test agreed with nineteen of twenty labels. Neither score measures actual recoveries.
+What matters is the difference between a better question and permission to file. Cargo Mem remembers what to ask the warehouse. The contract and a human reviewer still decide what happens next.

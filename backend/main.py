@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +14,7 @@ from fastapi.responses import FileResponse
 from backend.agents.workflow import (
     DISPATCH_LOG,
     PACKET_CACHE,
+    packet_lock,
     adjudicate_split,
     approve_and_dispatch,
     load_scenarios,
@@ -21,13 +23,15 @@ from backend.config import get_settings
 from backend.memory.client import (
     detect_authority_overrides,
     get_hindsight_client,
+    memory_session,
     list_mental_models_view,
     recall_memories,
     reflect_adjudication,
     retain_safe,
     search_kb,
 )
-from backend.memory.seed_hindsight import seed_all
+
+from backend.memory.replay import Replay, ReplayResult, options, rehearsal, run_replay
 from backend.models.schemas import (
     AdjudicateRequest,
     HumanApprovalRequest,
@@ -45,7 +49,7 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -98,6 +102,7 @@ def get_contract_pdf(filename: str) -> FileResponse:
 
 
 @app.post("/api/adjudicate", response_model=SplitAdjudicationResponse)
+@memory_session
 def adjudicate(req: AdjudicateRequest) -> SplitAdjudicationResponse:
     try:
         return adjudicate_split(req)
@@ -106,13 +111,21 @@ def adjudicate(req: AdjudicateRequest) -> SplitAdjudicationResponse:
 
 
 @app.post("/api/approve-dispatch", response_model=HumanApprovalResponse)
+@memory_session
 def approve_dispatch(req: HumanApprovalRequest) -> HumanApprovalResponse:
     return approve_and_dispatch(req)
 
 
 @app.post("/api/inject-memory", response_model=InjectMemoryResponse)
+@memory_session
 def inject_memory(req: InjectMemoryRequest) -> InjectMemoryResponse:
     settings = get_settings()
+    if not settings.hindsight_api_key:
+        raise HTTPException(503, "Live memory requires HINDSIGHT_API_KEY.")
+    if req.document_id.startswith("training-denial-") or any(
+        tag.startswith("training-lane:") for tag in req.tags
+    ):
+        raise HTTPException(422, "Use the memory replay controls for training lanes.")
     sanitized, redactions = retain_safe(
         bank_id=settings.day30_bank_id,
         content=req.content,
@@ -122,14 +135,20 @@ def inject_memory(req: InjectMemoryRequest) -> InjectMemoryResponse:
         retain_async=False,
     )
 
-    # Detect carrier/claim type mentioned in injected text for Authority Override check
-    low = req.content.lower()
-    carrier = "DHL Global Forwarding" if "dhl" in low else ("FedEx Freight LTL" if "fedex" in low else "Maersk Ocean & Intermodal")
-    claim_type = "Thermal Excursion" if ("cold" in low or "thermal" in low) else "Water / Moisture Ingress"
-    hours = 144 if ("144" in low or "6 day" in low or "14 day" in low or "14-day" in low) else 72
-    overrides = detect_authority_overrides(req.content, hours, carrier, claim_type)
+    # A note about a deadline is not a statement of time elapsed since delivery.
+    # Only pass ages explicitly anchored to a shipment event to the policy check.
+    low = sanitized.lower()
+    age = re.search(
+        r"\b(?:delivered|arrived|filed)\s+(\d{1,4})\s*(h(?:ours?)?|days?)\s+(?:ago|after|late)\b", low
+    )
+    hours = int(age[1]) * (24 if age[2].startswith("day") else 1) if age else 0
+    overrides = []
+    if re.search(r"\bmaersk\b", low) and re.search(r"\b(?:water|moisture|wet)\b", low):
+        overrides.extend(detect_authority_overrides(sanitized, hours, "Maersk", "Water"))
+    if re.search(r"\bdhl\b", low) and re.search(r"\b(?:cold|thermal|perishable)\b", low):
+        overrides.extend(detect_authority_overrides(sanitized, hours, "DHL", "Thermal"))
 
-    kb_citations, _ = search_kb(req.content[:200], budget="low")
+    kb_citations, _ = search_kb(sanitized[:200], budget="low")
     reflect_verdict = ""
     if req.run_reflect_check:
         try:
@@ -161,21 +180,17 @@ def inject_memory(req: InjectMemoryRequest) -> InjectMemoryResponse:
 
 @app.post("/api/reset-demo", response_model=ResetDemoResponse)
 def reset_demo() -> ResetDemoResponse:
-    PACKET_CACHE.clear()
-    DISPATCH_LOG.clear()
-    summary = seed_all(reset_live_injections=True)
-    return ResetDemoResponse(
-        success=True,
-        message="CargoMem Hindsight Multi-Bank state reset to clean Day-1 & Day-30 demo baseline.",
-        kb_documents=int(summary["kb_documents"]),
-        day1_memories=int(summary["day1_memories"]),
-        day30_memories=int(summary["day30_memories"]),
-        mental_models=int(summary["mental_models"]),
-        directives=int(summary["directives"]),
-    )
+    with packet_lock:
+        PACKET_CACHE.clear()
+        DISPATCH_LOG.clear()
+    rehearsal.clear()
+    return ResetDemoResponse(success=True, message="Session cleared. Cloud banks unchanged.",
+                             kb_documents=0, day1_memories=0, day30_memories=0,
+                             mental_models=0, directives=0)
 
 
 @app.get("/api/memory/inspect")
+@memory_session
 def inspect_memory_state() -> dict[str, Any]:
     settings = get_settings()
     client = get_hindsight_client()
@@ -211,3 +226,31 @@ def get_benchmark() -> dict[str, Any]:
     if not settings.benchmark_path.exists():
         raise HTTPException(status_code=404, detail="Benchmark results not yet generated. Run backend/eval/run_benchmark.py.")
     return json.loads(settings.benchmark_path.read_text(encoding="utf-8"))
+
+
+@app.get("/api/replay/options")
+def replay_options() -> dict[str, Any]:
+    return options()
+
+
+@app.post("/api/replay", response_model=ReplayResult)
+@memory_session
+def replay(req: Replay) -> ReplayResult:
+    settings = get_settings()
+    try:
+        client = get_hindsight_client() if settings.hindsight_api_key else None
+        return run_replay(req, settings.day30_bank_id, client)
+    except Exception as exc:
+        raise HTTPException(503, "Hindsight unavailable. Check credentials or retry.") from exc
+
+
+@app.get("/api/trials/{run}")
+def trial_report(run: str) -> dict[str, Any]:
+    """Read only the three saved evaluation artifacts, never arbitrary paths."""
+    names = {"first": "memory_trial.json", "recheck": "memory_recheck.json", "fresh": "memory_fresh.json"}
+    if run not in names:
+        raise HTTPException(404, "Unknown trial")
+    path = get_settings().data_dir / names[run]
+    if not path.is_file():
+        raise HTTPException(404, "No saved report for this run")
+    return json.loads(path.read_text(encoding="utf-8"))

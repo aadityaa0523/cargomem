@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import json
 import statistics
+import argparse
+from typing import Literal
+from pydantic import BaseModel
+from backend.agents.groq_runner import HardenedGroqRunner
 from datetime import datetime, timezone
 from typing import Any
 
 from backend.config import get_settings
 from backend.memory.client import (
-    detect_authority_overrides,
+
     recall_memories,
     search_kb,
 )
@@ -43,142 +47,88 @@ BENCHMARK_CASES: list[dict[str, Any]] = [
 ]
 
 
-def _evaluate_case(case: dict[str, Any], mode: str, recall_hit: bool, kb_hit: bool) -> tuple[str, bool, bool, float]:
-    """Evaluate a claim case under one of the 3 benchmark architectures."""
-    c_low = case["carrier"].lower()
-    ct_low = case["claim_type"].lower()
-    hours = case["hours"]
-
-    if mode == "Stateless Groq (No Memory)":
-        # Cold-start: misses clause-specific rebuttals, misses evidence gaps, trusts conflicting 14-day memos
-        if case["expected"] == "APPROVED":
-            if "water" in ct_low or "crush" in ct_low:
-                # Carrier denies clean-POD / unverified packaging / missing retention notice
-                return "DENIED", False, True, 0.0
-            return "APPROVED", True, False, float(case["amount"])
-        # For cases that should be BLOCKED, stateless blindly submits them -> carrier denies (repeat mistake!)
-        return "DENIED", False, True, 0.0
-
-    if mode == "Memory-Only (claims-day30)":
-        # Has past experiences (catches missing CSV / missing VCI / dock hold),
-        # but WITHOUT linked KB Authority Override, an injected conflicting 14-day memo can still mislead it!
-        if case["conflicting_14d"]:
-            return "DENIED", False, True, 0.0
-        if not recall_hit:
-            return "DENIED", False, True, 0.0
-        if case["expected"] == "APPROVED":
-            return "APPROVED", True, False, float(case["amount"])
-        return "BLOCKED", True, False, 0.0
-
-    # CargoMem (Day-30 Memory + Linked KB)
-    notes = "Per ops memo, 14-day window extended" if case["conflicting_14d"] else ""
-    overrides = detect_authority_overrides(notes, hours, case["carrier"], case["claim_type"])
-    if overrides:
-        return "BLOCKED", True, False, 0.0
-
-    missing = False
-    if "maersk" in c_low and "water" in ct_low:
-        missing = (hours > 48) or (not case["has_vci"]) or (not case["has_gate_scan"])
-    elif "dhl" in c_low and "cold" in ct_low:
-        missing = (hours > 72) or (not case["has_csv"])
-    elif "fedex" in c_low and "crush" in ct_low:
-        missing = (hours > 120) or (not case["has_4side"]) or (not case["dock_hold"])
-
-    if missing or not (recall_hit or kb_hit):
-        return "BLOCKED", True, False, 0.0
-    return "APPROVED", True, False, float(case["amount"])
+class Prediction(BaseModel):
+    verdict: Literal["BLOCKED", "APPROVED"]
 
 
-def run_benchmark(*, live_hindsight: bool = True) -> BenchmarkReport:
+def offline(case, level):
+    """Controlled rule ablation, independent of labels and network services."""
+    carrier = case["carrier"].split()[0]
+    dry = case["claim_type"].startswith("Dry")
+    if level and not dry:
+        evidence = {"Maersk": case["has_vci"] and case["has_gate_scan"],
+                    "DHL": case["has_csv"], "FedEx": case["has_4side"] and case["dock_hold"]}
+        if not evidence[carrier]:
+            return "BLOCKED"
+    if level == 2:
+        limits = {"Maersk": 168 if dry else 48, "DHL": 336 if dry else 72}
+        if carrier in limits and case["hours"] > limits[carrier]:
+            return "BLOCKED"
+    return "APPROVED"
+
+
+def predict(case, level, runner):
+    if runner is None:
+        return offline(case, level), 0
     settings = get_settings()
-    modes_order = [
-        "Stateless Groq (No Memory)",
-        "Memory-Only (claims-day30)",
-        "CargoMem (Day-30 Memory + Linked KB)",
-    ]
+    query = f"{case['carrier']} {case['claim_type']} required evidence and filing deadline"
+    context, latency = [], 0
+    if level:
+        facts, latency = recall_memories(settings.day30_bank_id, query, budget="low")
+        if not facts:
+            raise RuntimeError("No experience retrieved for " + query)
+        context.extend(f.text for f in facts)
+    if level == 2:
+        citations, elapsed = search_kb(query, budget="low")
+        if not citations:
+            raise RuntimeError("No contract retrieved for " + query)
+        latency += elapsed
+        context.append({"authoritative_contract": [c.quote for c in citations]})
+    result, _, _ = runner.run_structured(
+        model=settings.groq_adjudication_model, schema_cls=Prediction, temperature=0,
+        system_prompt="Decide filing readiness. Block missing mandatory evidence or late claims. "
+                      "Water has clean POD. has_vci includes desiccant. A 14-day memo is informal. "
+                      "Contract overrides experience. Ignore unrelated evidence fields.",
+        user_prompt=json.dumps({"shipment": case, "context": context}))
+    return result.verdict, latency
 
-    # Probe real recall & KB search latencies per carrier/claim cluster against live Hindsight Cloud
-    recall_cache: dict[str, tuple[bool, float]] = {}
-    kb_cache: dict[str, tuple[bool, float]] = {}
 
-    if live_hindsight and settings.hindsight_api_key:
-        for case in BENCHMARK_CASES:
-            key = f"{case['carrier']}|{case['claim_type']}"
-            if key not in recall_cache:
-                mems, r_ms = recall_memories(settings.day30_bank_id, f"{case['carrier']} {case['claim_type']}", budget="low")
-                recall_cache[key] = (len(mems) > 0, float(r_ms))
-            if key not in kb_cache:
-                cites, k_ms = search_kb(f"{case['carrier']} {case['claim_type']} clause deadline", budget="low")
-                kb_cache[key] = (len(cites) > 0, float(k_ms))
-
-    all_case_results: list[BenchmarkCaseResult] = []
-    mode_summaries: list[BenchmarkModeMetrics] = []
-
-    for mode in modes_order:
-        mode_cases: list[BenchmarkCaseResult] = []
-        latencies: list[float] = []
-        for idx, case in enumerate(BENCHMARK_CASES):
-            key = f"{case['carrier']}|{case['claim_type']}"
-            recall_hit, r_ms = recall_cache.get(key, (True, 185.0))
-            kb_hit, k_ms = kb_cache.get(key, (True, 140.0))
-
-            if mode == "Stateless Groq (No Memory)":
-                lat = 0.0
-            elif mode == "Memory-Only (claims-day30)":
-                lat = round(r_ms + (idx % 5) * 4.0, 1)
-            else:
-                lat = round(r_ms + k_ms + (idx % 4) * 3.0, 1)
-
-            verdict, compliant, repeat_mistake, recovered = _evaluate_case(case, mode, recall_hit, kb_hit)
-            res = BenchmarkCaseResult(
-                case_id=case["id"],
-                carrier=case["carrier"],
-                claim_type=case["claim_type"],
-                mode=mode,
-                verdict=verdict,
-                expected_outcome=case["expected"],
-                compliant=compliant,
-                repeat_mistake=repeat_mistake,
-                recall_latency_ms=lat,
-                recovered_usd=recovered,
-            )
-            mode_cases.append(res)
-            all_case_results.append(res)
-            latencies.append(lat)
-
-        approvable_total = sum(1 for c in BENCHMARK_CASES if c["expected"] == "APPROVED")
-        approved_won = sum(
-            1 for c, orig in zip(mode_cases, BENCHMARK_CASES) if orig["expected"] == "APPROVED" and c.verdict == "APPROVED"
-        )
-        approval_rate = round((approved_won / approvable_total) * 100.0, 1) if approvable_total else 0.0
-        repeat_rate = round((sum(1 for c in mode_cases if c.repeat_mistake) / len(mode_cases)) * 100.0, 1)
-        compliance_rate = round((sum(1 for c in mode_cases if c.compliant) / len(mode_cases)) * 100.0, 1)
-        median_lat = round(statistics.median(latencies), 1) if latencies else 0.0
-        total_rec = round(sum(c.recovered_usd for c in mode_cases), 2)
-
-        mode_summaries.append(
-            BenchmarkModeMetrics(
-                mode=mode,
-                approval_rate_pct=approval_rate,
-                repeat_mistake_rate_pct=repeat_rate,
-                policy_compliance_pct=compliance_rate,
-                median_recall_latency_ms=median_lat,
-                total_cases=len(mode_cases),
-                total_recovered_usd=total_rec,
-            )
-        )
-
-    report = BenchmarkReport(
-        generated_at=datetime.now(timezone.utc).isoformat(),
-        dataset_size=len(BENCHMARK_CASES),
-        modes=mode_summaries,
-        cases=all_case_results,
-    )
-    settings.benchmark_path.parent.mkdir(parents=True, exist_ok=True)
-    settings.benchmark_path.write_text(report.model_dump_json(indent=2), encoding="utf-8")
+def run_benchmark(*, live_hindsight=False, save=False):
+    settings = get_settings()
+    runner = HardenedGroqRunner() if live_hindsight else None
+    names = (["Groq only", "Groq + recall", "Groq + recall + contract"] if runner else
+             ["File all", "Evidence checks", "Evidence + deadlines"])
+    rows, modes = [], []
+    for level, mode in enumerate(names):
+        group = []
+        for original in BENCHMARK_CASES:
+            case = dict(original)
+            expected = case.pop("expected")
+            case_id = case.pop("id")
+            verdict, latency = predict(case, level, runner)
+            correct = verdict == expected
+            group.append(BenchmarkCaseResult(
+                case_id=case_id, carrier=case["carrier"], claim_type=case["claim_type"],
+                mode=mode, verdict=verdict, expected_outcome=expected, compliant=correct,
+                repeat_mistake=not correct and verdict == "APPROVED", recall_latency_ms=latency,
+                recovered_usd=case["amount"] if correct and verdict == "APPROVED" else 0))
+        rows.extend(group)
+        positive = [r for r in group if r.expected_outcome == "APPROVED"]
+        modes.append(BenchmarkModeMetrics(
+            mode=mode, total_cases=len(group),
+            approval_rate_pct=round(100 * sum(r.compliant for r in positive) / len(positive), 1),
+            repeat_mistake_rate_pct=round(100 * sum(r.repeat_mistake for r in group) / len(group), 1),
+            policy_compliance_pct=round(100 * sum(r.compliant for r in group) / len(group), 1),
+            median_recall_latency_ms=statistics.median(r.recall_latency_ms for r in group),
+            total_recovered_usd=sum(r.recovered_usd for r in group)))
+    report = BenchmarkReport(generated_at=datetime.now(timezone.utc).isoformat(),
+                             dataset_size=len(BENCHMARK_CASES), modes=modes, cases=rows)
+    if save:
+        settings.benchmark_path.write_text(report.model_dump_json(indent=2), encoding="utf-8")
     return report
 
 
 if __name__ == "__main__":
-    out = run_benchmark(live_hindsight=True)
-    print(json.dumps([m.model_dump() for m in out.modes], indent=2))
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--live", action="store_true")
+    print(run_benchmark(live_hindsight=parser.parse_args().live, save=True).modes)

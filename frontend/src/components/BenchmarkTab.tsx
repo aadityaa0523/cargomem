@@ -1,186 +1,265 @@
-import React from 'react'
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Legend,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts'
-import { Activity, Award, CheckCircle2, Clock, ShieldCheck } from 'lucide-react'
+import { useState, useEffect } from 'react'
+import { ArrowDownToLine, Check, CircleAlert, X } from 'lucide-react'
+import { api, Modal, titles } from '../ui'
 import type { BenchmarkReport } from '../types'
 
-interface Props {
-  report: BenchmarkReport | null
-}
-
-export const BenchmarkTab: React.FC<Props> = ({ report }) => {
-  if (!report) {
+export function BenchmarkTab({ report }: { report: BenchmarkReport | null }) {
+  const [filter, setFilter] = useState('All claims')
+  const [carrier, setCarrier] = useState('All carriers')
+  if (!report)
     return (
-      <div className="p-8 text-center text-slate-400 text-sm">
-        Benchmark report not loaded yet. Run <code className="text-cyan-300">python -m backend.eval.run_benchmark</code>.
+      <div className="page">
+        <h1>Benchmark</h1>
+        <p>No report available. Run python -m backend.eval.run_benchmark to generate one.</p>
       </div>
     )
-  }
-
-  const chartData = report.modes.map((m) => ({
-    name: m.mode.replace(' (No Memory)', '').replace(' (claims-day30)', '').replace(' (Day-30 Memory + Linked KB)', ' + KB'),
-    'Approval Rate %': m.approval_rate_pct,
-    'Policy Compliance %': m.policy_compliance_pct,
-    'Repeat-Mistake Rate %': m.repeat_mistake_rate_pct,
-  }))
-
-  const latencyData = report.modes.map((m) => ({
-    name: m.mode.split(' ')[0],
-    'Median Recall Latency (ms)': m.median_recall_latency_ms,
-    'Recovered ($k)': Math.round(m.total_recovered_usd / 1000),
-  }))
-
-  const cargomem = report.modes[report.modes.length - 1]
-  const stateless = report.modes[0]
-
+  const offline = report.modes[0].mode === 'File all'
+  const last = report.modes[report.modes.length - 1]
+  const rows = report.cases.filter((r) => r.mode === last.mode)
+  const visible = rows.filter(
+    (r) =>
+      (filter === 'All claims' || !r.compliant) && (carrier === 'All carriers' || r.carrier === carrier),
+  )
   return (
-    <div className="flex flex-col gap-4 h-full overflow-y-auto pr-1">
-      {/* KPI Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="bg-slate-900/80 border border-slate-800 rounded-xl p-3.5">
-          <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>CargoMem Approval Rate</span>
-            <Award className="w-4 h-4 text-emerald-400" />
-          </div>
-          <p className="text-2xl font-bold text-emerald-400 mt-1 font-mono">
-            {cargomem.approval_rate_pct}%
-          </p>
-          <p className="text-[11px] text-slate-400 mt-0.5">
-            vs {stateless.approval_rate_pct}% Stateless Groq
+    <section className="page">
+      <div className="pageHeading row space">
+        <div>
+          <h1>Benchmark</h1>
+          <p>
+            {''}
+            {offline
+              ? 'Saved live Hindsight trials and a separate offline rules test'
+              : 'Groq with different retrieval contexts'}
           </p>
         </div>
-
-        <div className="bg-slate-900/80 border border-slate-800 rounded-xl p-3.5">
-          <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>Repeat-Mistake Rate</span>
-            <Activity className="w-4 h-4 text-cyan-400" />
-          </div>
-          <p className="text-2xl font-bold text-cyan-300 mt-1 font-mono">
-            {cargomem.repeat_mistake_rate_pct}%
-          </p>
-          <p className="text-[11px] text-slate-400 mt-0.5">
-            Down from {stateless.repeat_mistake_rate_pct}% cold-start
-          </p>
-        </div>
-
-        <div className="bg-slate-900/80 border border-slate-800 rounded-xl p-3.5">
-          <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>Policy Compliance</span>
-            <ShieldCheck className="w-4 h-4 text-indigo-400" />
-          </div>
-          <p className="text-2xl font-bold text-indigo-300 mt-1 font-mono">
-            {cargomem.policy_compliance_pct}%
-          </p>
-          <p className="text-[11px] text-slate-400 mt-0.5">
-            Across {report.dataset_size} freight dispute cases
-          </p>
-        </div>
-
-        <div className="bg-slate-900/80 border border-slate-800 rounded-xl p-3.5">
-          <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>Median Recall + KB Latency</span>
-            <Clock className="w-4 h-4 text-amber-400" />
-          </div>
-          <p className="text-2xl font-bold text-amber-300 mt-1 font-mono">
-            {cargomem.median_recall_latency_ms} ms
-          </p>
-          <p className="text-[11px] text-slate-400 mt-0.5">
-            Recovered ${cargomem.total_recovered_usd.toLocaleString()}
-          </p>
+        <a className="secondary" href="/api/benchmark" download="cargomem-report.json">
+          <ArrowDownToLine />
+          Export filing results
+        </a>
+      </div>
+      <Trials />
+      <h2>Filing rules · {report.dataset_size} synthetic cases</h2>
+      <div className="steps metrics">
+        {report.modes.map((m) => {
+          const group = report.cases.filter((r) => r.mode === m.mode)
+          return (
+            <div key={m.mode} className="sheet metric">
+              <h3>{m.mode}</h3>
+              <div className="row space">
+                <strong>{m.policy_compliance_pct}%</strong>
+                <small>
+                  {group.filter((r) => r.compliant).length} / {m.total_cases} matched
+                </small>
+              </div>
+              <div className="track">
+                <div style={{ width: m.policy_compliance_pct + '%' }} />
+              </div>
+              <p>
+                {group.filter((r) => !r.compliant && r.verdict === 'APPROVED').length} false approvals ·{' '}
+                {group.filter((r) => !r.compliant && r.verdict !== 'APPROVED').length} false blocks
+              </p>
+              {!offline && <small>Median retrieval {m.median_recall_latency_ms} ms</small>}
+            </div>
+          )
+        })}
+      </div>
+      <div className="notice">
+        <CircleAlert />
+        <div>
+          BM-18 needs review. The sample contract requires keeping the packaging for five business days.
+          It does not establish a 120-hour filing deadline.
         </div>
       </div>
-
-      {/* Charts */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <div className="bg-slate-900/70 border border-slate-800 rounded-xl p-4">
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300 mb-3">
-            Accuracy & Error Reduction Across 20 Claims
-          </h3>
-          <div className="h-64">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={chartData}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                <XAxis dataKey="name" stroke="#94a3b8" fontSize={11} />
-                <YAxis stroke="#94a3b8" fontSize={11} domain={[0, 100]} />
-                <Tooltip
-                  contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', fontSize: 12 }}
-                />
-                <Legend wrapperStyle={{ fontSize: 11 }} />
-                <Bar dataKey="Approval Rate %" fill="#10b981" radius={[4, 4, 0, 0]} />
-                <Bar dataKey="Policy Compliance %" fill="#06b6d4" radius={[4, 4, 0, 0]} />
-                <Bar dataKey="Repeat-Mistake Rate %" fill="#f43f5e" radius={[4, 4, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
+      <div className="sheet tableSheet">
+        <div className="row space filters">
+          <h2>
+            Claim results <span className="count">{visible.length}</span>
+          </h2>
+          <div className="row">
+            <select
+              value={carrier}
+              aria-label="Filter carrier"
+              onChange={(e) => setCarrier(e.target.value)}
+            >
+              {['All carriers', ...new Set(rows.map((r) => r.carrier))].map((c) => (
+                <option key={c}>{c}</option>
+              ))}
+            </select>
+            <select
+              aria-label="Filter results by final mode"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+            >
+              <option>All claims</option>
+              <option>Final mode misses</option>
+            </select>
           </div>
         </div>
-
-        <div className="bg-slate-900/70 border border-slate-800 rounded-xl p-4">
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300 mb-3">
-            Recovered Value ($k) & Recall Latency (ms)
-          </h3>
-          <div className="h-64">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={latencyData}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                <XAxis dataKey="name" stroke="#94a3b8" fontSize={11} />
-                <YAxis stroke="#94a3b8" fontSize={11} />
-                <Tooltip
-                  contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', fontSize: 12 }}
-                />
-                <Legend wrapperStyle={{ fontSize: 11 }} />
-                <Bar dataKey="Recovered ($k)" fill="#6366f1" radius={[4, 4, 0, 0]} />
-                <Bar dataKey="Median Recall Latency (ms)" fill="#f59e0b" radius={[4, 4, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
-      </div>
-
-      {/* Mode Comparison Table */}
-      <div className="bg-slate-900/70 border border-slate-800 rounded-xl p-4">
-        <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300 mb-3">
-          Architecture Ablation Summary ({report.dataset_size} Claim Cases)
-        </h3>
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs text-left">
+        <div className="scroll">
+          <table>
             <thead>
-              <tr className="border-b border-slate-800 text-slate-400">
-                <th className="py-2 pr-4">Architecture</th>
-                <th className="py-2 px-3">Approval Rate</th>
-                <th className="py-2 px-3">Repeat Mistakes</th>
-                <th className="py-2 px-3">Policy Compliance</th>
-                <th className="py-2 px-3">Median Recall Latency</th>
-                <th className="py-2 pl-3 text-right">Recovered USD</th>
+              <tr>
+                <th>Claim</th>
+                <th>Expected</th>
+                {report.modes.map((m) => (
+                  <th key={m.mode}>{m.mode}</th>
+                ))}
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800/70">
-              {report.modes.map((m) => (
-                <tr key={m.mode} className="text-slate-200">
-                  <td className="py-2.5 pr-4 font-semibold flex items-center gap-1.5">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-cyan-400" />
-                    {m.mode}
+            <tbody>
+              {visible.map((r) => (
+                <tr key={r.case_id}>
+                  <td>
+                    <b className="mono">{r.case_id}</b> {r.carrier.split(' ')[0]} · {r.claim_type}
                   </td>
-                  <td className="py-2.5 px-3 font-mono text-emerald-400">{m.approval_rate_pct}%</td>
-                  <td className="py-2.5 px-3 font-mono text-rose-400">{m.repeat_mistake_rate_pct}%</td>
-                  <td className="py-2.5 px-3 font-mono text-cyan-300">{m.policy_compliance_pct}%</td>
-                  <td className="py-2.5 px-3 font-mono">{m.median_recall_latency_ms} ms</td>
-                  <td className="py-2.5 pl-3 font-mono text-right font-semibold">
-                    ${m.total_recovered_usd.toLocaleString()}
-                  </td>
+                  <td>{r.expected_outcome === 'APPROVED' ? 'Approve' : 'Block'}</td>
+                  {report.cases
+                    .filter((c) => c.case_id === r.case_id)
+                    .map((c) => (
+                      <td key={c.mode}>
+                        <span className={'row ' + (c.compliant ? 'good' : 'bad')}>
+                          {c.compliant ? <Check /> : <X />}
+                          {c.verdict === 'APPROVED' ? 'Approve' : 'Block'}
+                        </span>
+                      </td>
+                    ))}
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
+        {!visible.length && <p className="notice">No results match these filters.</p>}
       </div>
+      <p className="caption">
+        Agreement with fixture labels · Generated {new Date(report.generated_at).toLocaleString()}
+      </p>
+    </section>
+  )
+}
+
+type Trial = {
+  generated_at: string
+  summary: { passed: number; scenarios: number }
+  trials: {
+    scenario_id: string
+    lane: string
+    status: string
+    checks: {
+      condition: string
+      status: string
+      action: string
+      fact: string
+      document: string
+      request_ms: number
+      historical?: boolean
+    }[]
+  }[]
+}
+function Trials() {
+  const [run, select] = useState('fresh')
+  const [report, show] = useState<Trial>()
+  const [selected, inspect] = useState<number>()
+  const [error, fail] = useState('')
+  useEffect(() => {
+    let active = true
+    show(undefined)
+    fail('')
+    api<Trial>('trials/' + run)
+      .then((t) => {
+        if (active) show(t)
+      })
+      .catch((e) => {
+        if (active) fail(e.message)
+      })
+    return () => {
+      active = false
+    }
+  }, [run])
+  const trial = selected !== undefined ? report?.trials[selected] : undefined
+  return (
+    <div className="sheet trials">
+      <div className="row space filters">
+        <h2>
+          Hindsight cloud ·{' '}
+          {report && report.summary.passed + ' / ' + report.summary.scenarios + ' passed'}
+        </h2>
+        <select aria-label="Cloud trial" value={run} onChange={(e) => select(e.target.value)}>
+          <option value="first">01 · Initial run</option>
+          <option value="recheck">02 · Original lanes rechecked</option>
+          <option value="fresh">03 · Fresh lanes</option>
+        </select>
+      </div>
+      {error ? (
+        <p className="alert">{error}</p>
+      ) : (
+        report && (
+          <>
+            <div className="scroll">
+              <table>
+                <thead>
+                  <tr>
+                    {['Shipment', 'Empty lane', 'Retain', 'Recall', 'New client', 'Other lane'].map(
+                      (t) => (
+                        <th key={t}>{t}</th>
+                      ),
+                    )}
+                  </tr>
+                </thead>
+                <tbody>
+                  {report.trials.map((t, i) => (
+                    <tr key={t.lane}>
+                      <td>
+                        <button className="textLink" onClick={() => inspect(i)}>
+                          {titles[Number(t.scenario_id.split('-')[1]) - 1]} ↗
+                        </button>
+                      </td>
+                      {t.checks.map((c) => (
+                        <td key={c.condition}>
+                          <span className={'row ' + (c.status === 'passed' ? 'good' : 'bad')}>
+                            {c.status === 'passed' ? <Check /> : <X />}
+                            {c.historical ? 'Prior run' : (c.request_ms / 1000).toFixed(2) + 's'}
+                          </span>
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="row space filters">
+              <p>
+                Saved {new Date(report.generated_at).toLocaleDateString()} · Synthetic denials. A new
+                client uses the same server process.
+              </p>
+              <a className="subtle" href={'/api/trials/' + run} download={'memory-' + run + '.json'}>
+                <ArrowDownToLine />
+                Trial JSON
+              </a>
+            </div>
+            {run !== 'fresh' && (
+              <div className="notice">
+                Summaries lost source IDs in the first run. The recheck uses the same writes and follows
+                the underlying source facts.
+              </div>
+            )}
+          </>
+        )
+      )}
+      {trial && (
+        <Modal name="Trial evidence" close={() => inspect(undefined)}>
+          <b>Lane {trial.lane}</b>
+          {trial.checks.map((c) => (
+            <article key={c.condition}>
+              <h3>
+                {c.condition.replace(/_/g, ' ')} · {c.status}
+              </h3>
+              {c.fact && <p>{c.fact}</p>}
+              {c.action && <div>{c.action}</div>}
+              <small>{c.document}</small>
+            </article>
+          ))}
+        </Modal>
+      )}
     </div>
   )
 }

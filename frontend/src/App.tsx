@@ -1,265 +1,303 @@
-import { useEffect, useState } from 'react'
-import { BarChart3, Brain, Container, Layers, ShieldCheck } from 'lucide-react'
+import './desk.css'
+import { useEffect, useRef, useState } from 'react'
+import {
+  BarChart3,
+  Layers3,
+  Workflow,
+  Settings2,
+  Plus,
+  RotateCcw,
+  Database,
+  ArrowRight,
+  PanelLeft,
+  X,
+} from 'lucide-react'
 import { BenchmarkTab } from './components/BenchmarkTab'
 import { HindsightInspectorPanel } from './components/HindsightInspectorPanel'
-import { ScenarioTriggerPanel } from './components/ScenarioTriggerPanel'
+import { ScenarioTriggerPanel, ClaimForm, MemoryForm } from './components/ScenarioTriggerPanel'
 import { SplitVerdictPanel } from './components/SplitVerdictPanel'
-import type {
-  BenchmarkReport,
-  HumanApprovalResponse,
-  InjectMemoryResponse,
-  ScenarioItem,
-  SplitAdjudicationResponse,
-} from './types'
+import { useMemory, cold } from './useMemory'
+import { Replay } from './components/Replay'
+import { Modal, api, title } from './ui'
+import type { BenchmarkReport, ScenarioItem, SplitAdjudicationResponse } from './types'
 
-export function App() {
-  const [activeTab, setActiveTab] = useState<'console' | 'benchmark'>('console')
-  const [scenarios, setScenarios] = useState<ScenarioItem[]>([])
-  const [selectedScenarioId, setSelectedScenarioId] = useState<string | null>(null)
-  const [adjudication, setAdjudication] = useState<SplitAdjudicationResponse | null>(null)
-  const [benchmark, setBenchmark] = useState<BenchmarkReport | null>(null)
-  const [lastInjection, setLastInjection] = useState<InjectMemoryResponse | null>(null)
-  const [approvalReceipt, setApprovalReceipt] = useState<HumanApprovalResponse | null>(null)
+const tabs = [
+  { key: 'claims', label: 'Claims desk', icon: Layers3 },
+  { key: 'replay', label: 'Memory replay', icon: Workflow },
+  { key: 'benchmark', label: 'Benchmark', icon: BarChart3 },
+] as const
+type Health = { hindsight_configured: boolean; groq_configured: boolean }
+type View = (typeof tabs)[number]['key']
+type Popup = 'claim' | 'settings' | 'note' | 'queue' | null
 
-  const [loading, setLoading] = useState(false)
-  const [injecting, setInjecting] = useState(false)
-  const [resetting, setResetting] = useState(false)
-  const [approving, setApproving] = useState(false)
-  const [errorMsg, setErrorMsg] = useState<string | null>(null)
-
+export default function App() {
+  const [view, setView] = useState<View>('claims')
+  const [popup, setPopup] = useState<Popup>(null)
+  const [health, setHealth] = useState<Health>()
+  const [queue, setQueue] = useState<ScenarioItem[]>([])
+  const [claim, setClaim] = useState<ScenarioItem>()
+  const [result, setResult] = useState<SplitAdjudicationResponse>()
+  const [report, setReport] = useState<BenchmarkReport | null>(null)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [epoch, setEpoch] = useState(0)
+  const current = useRef(0)
+  const [logger, setLogger] = useState('')
+  const fixtures = queue.filter((s) => !s.scenario_id.startsWith('custom-'))
+  const replayItem =
+    claim && !claim.scenario_id.startsWith('custom-')
+      ? claim
+      : fixtures.find((s) => s.scenario_id === cold)
+  const memory = useMemory(replayItem?.scenario_id || cold, epoch)
+  async function checkLogger(text: string) {
+    if (claim?.scenario_id !== cold) return
+    const token = ++current.current
+    setBusy(true)
+    try {
+      const updated = await api<SplitAdjudicationResponse>('adjudicate', {
+        scenario_id: cold,
+        logger_csv: text || undefined,
+      })
+      if (token === current.current) {
+        setResult(updated)
+        setLogger(text)
+      }
+    } finally {
+      if (token === current.current) setBusy(false)
+    }
+  }
+  const close = () => setPopup(null)
+  function navigate(v: View) {
+    setView(v)
+    window.scrollTo(0, 0)
+  }
+  async function run(item: ScenarioItem, destination: View = 'claims', clear = false) {
+    const token = ++current.current
+    close()
+    navigate(destination)
+    setBusy(true)
+    setClaim(item)
+    setResult(undefined)
+    setError('')
+    try {
+      const payload = item.scenario_id.startsWith('custom-')
+        ? {
+            ...item,
+            scenario_id: undefined,
+            image_base64: item.image_filename,
+          }
+        : {
+            scenario_id: item.scenario_id,
+            logger_csv: !clear && item.scenario_id === cold && logger ? logger : undefined,
+          }
+      const r = await api<SplitAdjudicationResponse>('adjudicate', payload)
+      if (current.current === token) setResult(r)
+    } catch (e) {
+      if (current.current === token) setError((e as Error).message)
+    } finally {
+      if (current.current === token) setBusy(false)
+    }
+  }
   useEffect(() => {
-    fetch('/api/scenarios')
-      .then((r) => r.json())
-      .then((data) => {
-        const list: ScenarioItem[] = data.scenarios || []
-        setScenarios(list)
-        if (list.length > 0) {
-          runScenario(list[0].scenario_id)
-        }
-      })
-      .catch((err) => setErrorMsg(`Failed to load scenarios: ${err.message}`))
-
-    fetch('/api/benchmark')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (data) setBenchmark(data)
-      })
+    let active = true
+    api<Health>('health')
+      .then((h) => active && setHealth(h))
       .catch(() => {})
+    api<BenchmarkReport>('benchmark')
+      .then((r) => active && setReport(r))
+      .catch(() => {})
+    api<{ scenarios: ScenarioItem[] }>('scenarios')
+      .then(({ scenarios }) => {
+        if (!active) return
+        scenarios.sort((a, b) => Number(b.scenario_id === cold) - Number(a.scenario_id === cold))
+        setQueue(scenarios)
+        if (scenarios.length && !current.current) run(scenarios[0])
+      })
+      .catch(() => active && setError('Cannot load the claim queue. Check the API and reload.'))
+    return () => {
+      active = false
+    }
   }, [])
 
-  const runScenario = async (scenarioId: string) => {
-    setSelectedScenarioId(scenarioId)
-    setLoading(true)
-    setApprovalReceipt(null)
-    setErrorMsg(null)
+  async function reset() {
     try {
-      const res = await fetch('/api/adjudicate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ scenario_id: scenarioId }),
-      })
-      if (!res.ok) throw new Error(await res.text())
-      const data: SplitAdjudicationResponse = await res.json()
-      setAdjudication(data)
-    } catch (err: unknown) {
-      setErrorMsg(err instanceof Error ? err.message : 'Adjudication failed')
+      setBusy(true)
+      await api('reset-demo', {})
+      fixtures.forEach((s) => sessionStorage.removeItem('cargoLane:' + s.scenario_id))
+      setLogger('')
+      setEpoch((x) => x + 1)
+      const initial = queue.filter((s) => !s.scenario_id.startsWith('custom-'))
+      setQueue(initial)
+      if (initial[0]) await run(initial[0], 'claims', true)
+    } catch (e) {
+      setError((e as Error).message)
     } finally {
-      setLoading(false)
+      close()
+      setBusy(false)
     }
   }
-
-  const runCustomClaim = async (payload: Record<string, unknown>) => {
-    setSelectedScenarioId(null)
-    setLoading(true)
-    setApprovalReceipt(null)
-    setErrorMsg(null)
-    try {
-      const res = await fetch('/api/adjudicate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      })
-      if (!res.ok) throw new Error(await res.text())
-      const data: SplitAdjudicationResponse = await res.json()
-      setAdjudication(data)
-    } catch (err: unknown) {
-      setErrorMsg(err instanceof Error ? err.message : 'Custom adjudication failed')
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  const handleInjectMemory = async (content: string) => {
-    setInjecting(true)
-    setErrorMsg(null)
-    try {
-      const res = await fetch('/api/inject-memory', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ content }),
-      })
-      if (!res.ok) throw new Error(await res.text())
-      const data: InjectMemoryResponse = await res.json()
-      setLastInjection(data)
-    } catch (err: unknown) {
-      setErrorMsg(err instanceof Error ? err.message : 'Memory injection failed')
-    } finally {
-      setInjecting(false)
-    }
-  }
-
-  const handleResetDemo = async () => {
-    setResetting(true)
-    setErrorMsg(null)
-    try {
-      const res = await fetch('/api/reset-demo', { method: 'POST' })
-      if (!res.ok) throw new Error(await res.text())
-      setLastInjection(null)
-      setApprovalReceipt(null)
-      if (scenarios.length > 0) {
-        await runScenario(scenarios[0].scenario_id)
-      }
-    } catch (err: unknown) {
-      setErrorMsg(err instanceof Error ? err.message : 'Reset failed')
-    } finally {
-      setResetting(false)
-    }
-  }
-
-  const handleApproveDispatch = async (overrideBlock: boolean, notes: string) => {
-    if (!adjudication) return
-    setApproving(true)
-    setErrorMsg(null)
-    try {
-      const res = await fetch('/api/approve-dispatch', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          packet_id: adjudication.packet_id,
-          scenario_id: adjudication.scenario_id,
-          override_verifier_block: overrideBlock,
-          approval_notes: notes,
-        }),
-      })
-      if (!res.ok) throw new Error(await res.text())
-      const data: HumanApprovalResponse = await res.json()
-      setApprovalReceipt(data)
-    } catch (err: unknown) {
-      setErrorMsg(err instanceof Error ? err.message : 'Dispatch failed')
-    } finally {
-      setApproving(false)
-    }
-  }
-
-  const activeScenario = scenarios.find((s) => s.scenario_id === selectedScenarioId) ?? null
-
+  const queuePanel = (
+    <ScenarioTriggerPanel
+      items={queue}
+      active={claim}
+      choose={run}
+      note={() => setPopup('note')}
+      settings={() => setPopup('settings')}
+    />
+  )
+  const cloud = health?.hindsight_configured
   return (
-    <div className="min-h-screen lg:h-screen flex flex-col bg-slate-950 text-slate-100">
-      {/* Top Operations Header */}
-      <header className="shrink-0 border-b border-slate-800 bg-slate-950/95 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-lg bg-gradient-to-br from-cyan-500 to-indigo-600 flex items-center justify-center shadow-lg shadow-cyan-500/20">
-            <Container className="w-5 h-5 text-white" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-base font-bold tracking-tight text-white">CargoMem</h1>
-              <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
-                Freight Dispute Operations Console
-              </span>
-            </div>
-            <p className="text-[11px] text-slate-400">
-              Band AI Adversarial Workflow • Hindsight Multi-Bank Memory • Groq Hardened Inference
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2 flex-wrap">
-          <div className="hidden md:flex items-center gap-1.5 text-[10px] font-mono mr-2">
-            <span className="px-2 py-1 rounded bg-slate-900 border border-slate-800 text-emerald-300 inline-flex items-center gap-1">
-              <ShieldCheck className="w-3 h-3" /> carrier-contracts-kb
-            </span>
-            <span className="px-2 py-1 rounded bg-slate-900 border border-slate-800 text-slate-400">
-              claims-day1 (0)
-            </span>
-            <span className="px-2 py-1 rounded bg-slate-900 border border-slate-800 text-cyan-300 inline-flex items-center gap-1">
-              <Brain className="w-3 h-3" /> claims-day30
-            </span>
-          </div>
-
-          <div className="flex bg-slate-900 border border-slate-800 rounded-lg p-0.5">
-            <button
-              onClick={() => setActiveTab('console')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition ${
-                activeTab === 'console'
-                  ? 'bg-cyan-600 text-white'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              <Layers className="w-3.5 h-3.5" />
-              Operations Console
+    <>
+      <header className="top">
+        <div className="topInner">
+          <button className="brand" onClick={() => navigate('claims')}>
+            <svg viewBox="0 0 36 38" width="34" height="36" aria-hidden="true">
+              <path d="M1 9L18 0L35 9L18 18Z" fill="#ff8043" />
+              <path d="M1 12L16.5 20V37L1 28.5Z" fill="#f65319" />
+              <path d="M19.5 20L35 12V19L26 23.5V27L35 22.5V29L19.5 37Z" fill="#d9400c" />
+            </svg>
+            CargoMem
+          </button>
+          <nav>
+            {tabs.map(({ label, key, icon: Icon }) => (
+              <button
+                key={key}
+                onClick={() => navigate(key)}
+                aria-current={view === key ? 'page' : undefined}
+              >
+                <Icon />
+                {label}
+              </button>
+            ))}
+          </nav>
+          <div className="topTools">
+            <button className="connection" onClick={() => setPopup('settings')}>
+              <i className={cloud ? 'connected' : ''} />
+              {!health ? 'Checking API' : cloud ? 'Hindsight configured' : 'Local mode'}
             </button>
             <button
-              onClick={() => setActiveTab('benchmark')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition ${
-                activeTab === 'benchmark'
-                  ? 'bg-cyan-600 text-white'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
+              className="icon"
+              title="Session settings"
+              aria-label="Session settings"
+              onClick={() => setPopup('settings')}
             >
-              <BarChart3 className="w-3.5 h-3.5" />
-              Benchmark & Eval
+              <Settings2 />
+            </button>
+            <button className="primary new" onClick={() => setPopup('claim')}>
+              <Plus />
+              New claim
             </button>
           </div>
         </div>
       </header>
-
-      {errorMsg && (
-        <div className="mx-4 mt-2 px-3 py-2 rounded-lg bg-rose-950/60 border border-rose-500/40 text-xs text-rose-200">
-          {errorMsg}
+      {error && (
+        <div className="alert row space" role="alert">
+          {error}
+          <button className="icon" onClick={() => setError('')}>
+            <X />
+          </button>
         </div>
       )}
-
-      {/* Main Content */}
-      <main className="flex-1 min-h-0 p-3.5">
-        {activeTab === 'console' ? (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 h-full">
-            <div className="lg:col-span-3 min-h-0 h-full">
-              <ScenarioTriggerPanel
-                scenarios={scenarios}
-                selectedScenarioId={selectedScenarioId}
-                loading={loading}
-                injecting={injecting}
-                resetting={resetting}
-                lastInjection={lastInjection}
-                onSelectScenario={runScenario}
-                onSubmitCustom={runCustomClaim}
-                onInjectMemory={handleInjectMemory}
-                onResetDemo={handleResetDemo}
-              />
-            </div>
-
-            <div className="lg:col-span-5 min-h-0 h-full">
-              <SplitVerdictPanel
-                result={adjudication}
-                activeScenario={activeScenario}
-                loading={loading}
-                approving={approving}
-                approvalReceipt={approvalReceipt}
-                onApproveDispatch={handleApproveDispatch}
-              />
-            </div>
-
-            <div className="lg:col-span-4 min-h-0 h-full">
-              <HindsightInspectorPanel inspector={adjudication?.hindsight_inspector ?? null} />
-            </div>
+      <main>
+        <div hidden={view !== 'claims'}>
+          <div className="desk">
+            <div className="rail">{queuePanel}</div>
+            <button className="switchClaim" onClick={() => setPopup('queue')}>
+              <PanelLeft />
+              Claim queue ({queue.length})<ArrowRight />
+            </button>
+            {claim ? (
+              <div className="workspace">
+                <SplitVerdictPanel
+                  key={claim.scenario_id}
+                  item={claim}
+                  result={result}
+                  busy={busy}
+                  memory={memory}
+                  attach={checkLogger}
+                  rerun={() => run(claim)}
+                />
+                <HindsightInspectorPanel
+                  key={result?.packet_id || claim.scenario_id}
+                  result={result}
+                  busy={busy}
+                  item={claim}
+                  fact={
+                    memory.run.check?.scenario_id === claim.scenario_id ? memory.run.check : undefined
+                  }
+                  cloud={!!cloud}
+                  note={() => setPopup('note')}
+                  replay={() => navigate('replay')}
+                />
+              </div>
+            ) : (
+              <p className="loading">{error ? 'No claims available.' : 'Loading shipments…'}</p>
+            )}
           </div>
-        ) : (
-          <BenchmarkTab report={benchmark} />
-        )}
+        </div>
+        <div hidden={view !== 'replay'}>
+          {view === 'replay' && replayItem && (
+            <Replay
+              memory={memory}
+              item={replayItem}
+              items={fixtures}
+              select={(s) => run(s, 'replay')}
+              back={() => (claim === replayItem ? navigate('claims') : run(replayItem))}
+              result={claim === replayItem ? result : undefined}
+            />
+          )}
+        </div>
+        {view === 'benchmark' && <BenchmarkTab report={report} />}
       </main>
-    </div>
+      {popup === 'queue' && (
+        <Modal name="Select a claim" close={close}>
+          {queuePanel}
+        </Modal>
+      )}
+      {popup === 'claim' && (
+        <Modal name="New claim" close={close}>
+          <ClaimForm
+            submit={(s) => {
+              setQueue((q) => [s, ...q])
+              run(s)
+            }}
+          />
+        </Modal>
+      )}
+      {popup === 'note' && (
+        <Modal name="Add a memory" close={close}>
+          <MemoryForm cloud={!!cloud} />
+        </Modal>
+      )}
+      {popup === 'settings' && (
+        <Modal name="Session settings" close={close}>
+          <div className="notice">
+            <Database />
+            Synthetic claims · Simulated outcomes and dispatch
+          </div>
+          <p>
+            Hindsight ·{' '}
+            {cloud
+              ? 'Configured for claims-day30 and carrier-contracts-kb'
+              : 'Offline. Replay uses local memory.'}
+          </p>
+          <p>
+            Groq ·{' '}
+            {health?.groq_configured
+              ? 'Configured. Each review shows the actual mode.'
+              : 'Local rules and scripted drafts'}
+          </p>
+          {claim && <p>Selected claim · {title(claim)}</p>}
+          <p>
+            Reset clears local approvals, custom claims and rehearsal history. Cloud memories stay in
+            place.
+          </p>
+          <button className="secondary" disabled={busy} onClick={reset}>
+            <RotateCcw />
+            Reset demo session
+          </button>
+        </Modal>
+      )}
+    </>
   )
 }
-
-export default App

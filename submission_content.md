@@ -1,93 +1,74 @@
-# CargoMem Content Submission Kit
+# CargoMem presenter kit
 
----
+## Before judges arrive
 
-## 1. 20 Article Title Ideas (Prompt 1 — Max 10 Words, No "Hackathon")
+Open **Claims desk → Cold-chain excursion**. Remove any previously attached CSV. Select **Memory replay → New lane** and return to the claim. Confirm the memory source is Hindsight and the first lookup found no earlier denial. Keep the sample contract, a downloaded example CSV and the saved cloud reports available offline. Use only synthetic data.
 
-How I Stopped My Freight Agent From Losing $48K With Hindsight
-Why I Gave My Claims Agent Skepticism=5 Using Hindsight
-Plain RAG Failed My Freight Claims, So I Used Hindsight
-How Hindsight Fixed Clean-POD Freight Denials For Good
-Teaching an Adversarial Verifier to Say No With Hindsight
-Why I Split Contract Law From Memory in Hindsight
-How I Eliminated Repeat Freight Claim Mistakes With Hindsight
-Debugging Conflicting Ops Memos Using Hindsight Knowledge Banks
-I Built a Freight Dispute Engine With Hindsight Memory
-How Hindsight Caught a Leaked Key Before Retention
-Why Stateless LLM Agents Fail Carrier SLAs—And Hindsight Fixes It
-From 80% Repeat Mistakes to Zero With Hindsight
-How I Wired Hindsight Disposition Traits Into Claim Adjudication
-Stopping Doomed $112K Cold-Chain Claims Using Hindsight Experiences
-Why Every Claims Agent Needs Hindsight Mental Models
-How I Built Adversarial Claim Verification With Hindsight
-What Happened When My Ops Note Contradicted Hindsight KB
-How Hindsight Turned Rejected Cargo Claims Into $48K Wins
-Building Idempotent Agent Memory for Freight Disputes With Hindsight
-How Hindsight `based_on` Citations Stopped Hallucinated Contract Clauses
+## The first 60 seconds
 
----
+| Time | Action and spoken line |
+| --- | --- |
+| 0–10 s | Point to the screenshot and clock. “The warehouse has twelve hours left on a $112,000 shipment. A screenshot shows 14.8°C. How long was it out of range? We can’t tell.” |
+| 10–20 s | Open the draft. “Our sample contract says to ask for the raw CSV. You can do that with a rule. What else should we ask for while someone still has the device?” |
+| 20–32 s | Close the draft and click **Record prior denial**. “You pick what sank the last claim on this route. Missing time zone or missing serial number?” Select the judge’s choice and **Save and recheck shipment**. |
+| 32–45 s | Read the added line aloud. “Same shipment, same contract. That one extra request comes from the earlier denial.” Open **View recalled evidence** and show the fact and original document ID. |
+| 45–55 s | Close the trace. Click **Test another lane**. “An unrelated route should have no extra request.” Show the control result alongside the changed request. |
+| 55–60 s | Click **Email draft**. “That is the first email I want our warehouse to receive. The claim stays on hold until evidence arrives.” |
 
-## 2. LinkedIn Post (Prompt 3 — Under 800 Chars, Karpathy Style, No "Hackathon")
+If indexing takes longer, show the recorded document ID and wait for retrieval. Only describe a successful change after seeing the returned fact. Never describe local rehearsal as a live cloud call.
 
-Most LLM agents fail in B2B ops not because they lack intelligence, but because they have zero institutional memory.
+## Three-minute discussion
 
-We built CargoMem with Hindsight agent memory, and watched an adversarial verifier flip freight denials into $48.5K approvals.
+### Minute 1 · Can it catch the mistake?
 
-Before Hindsight: stateless Groq missed a 48h Maersk Clause 8.2 cutoff, trusted a conflicting 14-day Slack memo, and leaked API keys.
+Select **Attach CSV**. Test the missing offset or serial from the chosen denial. Point to the row error. Select **Use valid sample**. The sample has 41 readings, ten hours of coverage, a 14.8°C peak and six consecutive 15-minute intervals outside the sample 2–8°C range. That gives an estimated 90 minutes. The final point contributes no duration.
 
-After Hindsight:
-- Linked `carrier-contracts-kb` overrides informal ops notes with exact PDF page/clause citations.
-- `claims-day30` (`skepticism=5`) recalls failed claims and blocks bad filings before dispatch.
-- Repeat mistakes dropped from 80% to 0% across 20 test disputes.
+**Does a passing file prove liability?** No. The operator must verify device identity, full-trip coverage and original records. Show the changed verifier result, then the human sign-off. Dispatch is simulated. The $112,000 is the claim amount, never a measured recovery.
 
-Code: https://github.com/aadityaa0523/cargomem
+**Can I keep the evidence?** Open the request and download the .eml draft and audit JSON. The latter records the lookup, source references and control result. No email is sent.
 
-#AIAgents #AI #Hindsight #AgentMemory #AIMemory
+### Minute 2 · How do we know memory mattered?
 
----
+**Could a database do this?** A table can encode these eight responses. Hindsight extracts facts from descriptions of earlier failures and retrieves them for a specified route. Our application maps a recognized evidence gap to a reviewed request. The subsequent lookup receives the shipment and lane without the selected answer. Ambiguous evidence should leave the request unchanged.
 
-### Suggested First Comment (after posting on LinkedIn)
-Here's a link to Hindsight if you want to check it out: https://github.com/vectorize-io/hindsight
+**What broke?** The first four live trials each missed at least one check. Some facts had lost their source document IDs in consolidation. Our parser also discarded details after annotations. We followed the underlying facts and preserved evidence-bearing text. Four original lanes passed a read-only recheck, then four fresh cloud trials passed. Each fresh trial tested an empty lane, a write, recall, another client reading the same lane and an unrelated control. This covers one reason per shipment and a new HTTP client in the same process. It does not establish general accuracy.
 
----
+**Can memory override a deadline?** Open the conflicting memo case. The sample 48-hour limit wins over a 14-day internal claim. A remembered incident can add an evidence request. It has no authority to grant an extension.
 
-## 3. 3-Minute Video Script & 5 YouTube Titles (Prompt 5)
+### Minute 3 · Will it matter at work?
 
-### 5 YouTube Title Ideas
-1. Why Stateless AI Agents Lose $48,500 on Freight Claims (And How Memory Fixes It)
-2. Plain RAG vs. Hindsight Agent Memory: Live B2B Freight Dispute Demo
-3. How I Built an AI Agent That Says NO to Bad Claims
-4. Stopping $112K Mistakes with Adversarial Agents + Hindsight Memory
-5. Inside CargoMem: Multi-Bank Agent Memory, PDF Citations & Secret Redaction
+**What does 19/20 mean?** The offline filing rules matched 19 synthetic labels. BM-18 expects a filing block after 160 hours. The agreement specifies five business days of packaging retention. The team needs a separate filing clause to justify that label. Keep this disagreement visible. These results cannot establish model accuracy or revenue recovered.
 
-### 3-Minute Video Script (with Screen Cues)
+**How would you pilot it?** Run in shadow mode alongside a claims supervisor. Compare second warehouse contacts per claim, minutes to a complete packet and unnecessary holds. Track which extra requests reviewers reject. Require reviewer approval for every dispatch.
 
-**[0:00 - 0:30] Quick Intro (30 sec)**
-- **On Screen:** Open the CargoMem Operations Console at `http://localhost:5173` showing the 3-panel layout (`frontend/src/App.tsx`).
-- **Narration:** "Hey, I'm Aadityaa, and I built CargoMem—a B2B freight-damage and carrier dispute engine. In logistics, one missed contract clause or missing dock scan turns a $48,000 payout into an instant carrier denial. CargoMem isn't a chatbot—it's a three-panel operations console that pits a stateless LLM head-to-head against a multi-bank Hindsight memory brain."
+**What if the connection fails?** Show the recorded cloud trial and replay the synthetic case locally. Identify both modes. Report Groq only when the review actually used it.
 
-**[0:30 - 1:00] The Problem (30 sec)**
-- **On Screen:** Click **1. Water-Damaged Pallet** (`scenario-1-maersk-water`) and highlight the left **Stateless Groq** card in `SplitVerdictPanel.tsx`.
-- **Narration:** "Watch what happens without memory. Here's a $48,500 Maersk water-damaged electronics pallet delivered 36 hours ago. A temporary dock clerk signed a clean POD. Stateless Groq only sees the raw payload, drafts a generic notice, misses Maersk's VCI liner and gate-scan rebuttal rules, and gets **DENIED** for zero dollars."
+## LinkedIn draft
 
-**[1:00 - 3:00] Live Demo — Retain, Recall, Adversarial Block & Defense (2 min)**
-- **On Screen:** Pan right to the **CargoMem Adjudicator** card and the **Live Hindsight Brain Inspector** (`HindsightInspectorPanel.tsx`). Click **Citations**, **Experiences**, and **Mental Models**.
-- **Narration:** "Now look at the right side powered by Hindsight. In `backend/memory/seed_hindsight.py`, we separated authoritative contract PDFs into `carrier-contracts-kb` and linked them to `claims-day30` with `skepticism=5` and `literalism=5`. CargoMem recalls past failed experiences (`EXP-003`, `EXP-004`), pulls exact `based_on` citations—Page 3 Clause 8.2, Page 2 Clause 4.4, Page 1 Clause 1.3—and flips the outcome from **DENIED to APPROVED** for $48,500."
-- **On Screen:** Click **2. Cold-Chain Excursion (Block)** (`scenario-2-dhl-coldchain`), showing the disabled **Approve & Dispatch** button.
-- **Narration:** "Even better, look at `claim_verifier` in `backend/agents/workflow.py`. For this $112,000 DHL cold-chain claim, the user attached an Excel screenshot instead of the raw TempTale `.csv`. Stateless Groq says 'file it!' CargoMem says **NO—BLOCKED_BY_VERIFIER**, citing DHL Clause 5.3 and saving us from burning the 72-hour window."
-- **On Screen:** Click **4. Conflict + Leaked Token** (or open **Inject Live Rule / Secret** calling `POST /api/inject-memory`), then open **Overrides** and **Defense** tabs. Finally, switch to the **Benchmark & Eval** tab (`backend/eval/run_benchmark.py`).
-- **Narration:** "Finally, if someone injects a conflicting 14-day ops memo with a leaked Stripe and AWS key, `retain_safe()` in `backend/memory/client.py` redacts the secrets before retention, and our Knowledge Bank overrides the bad memo against Clause 8.2. Across 20 benchmark claims, repeat mistakes drop from 80% on stateless Groq down to 0%."
+A temperature log arrived without a time zone.
+What if the next warehouse email asked for it upfront?
 
-**[3:00 - 3:30] Wrap Up & Key Takeaway (30 sec)**
-- **On Screen:** Show `backend/memory/seed_hindsight.py` `update_bank_config` lines (`knowledge_banks`, `disposition_skepticism=5`).
-- **Narration:** "My biggest takeaway: don't dump contracts and chat logs into one flat RAG bucket. Keep authoritative PDFs in a Knowledge Bank, put lived failures in a skeptical Memory Bank, and build a verifier whose job is to say no. Thanks for watching!"
+I tested that idea with CargoMem and Hindsight agent memory.
 
----
+1. Keep the shipment and contract fixed.
+2. Record why an earlier claim failed.
+3. Watch one new line appear in the email draft.
+4. Try a fresh lane. The extra line should disappear.
 
-## 4. YouTube Thumbnail Prompt (Prompt 6)
+Our first cloud tests exposed a source-tracing bug. We fixed it and checked four fresh cases. Now a reviewer can inspect the fact behind the request.
 
-A 16:9 thumbnail has been generated at `c:\Users\Aadityaa\cargomem\thumbnail.png` (or you can re-generate in Google Nano Banana with a team photo using the prompt below):
+What detail do you always end up requesting twice?
 
-```text
-Generate a viral 16:9 YouTube thumbnail showing a dramatic split-screen on a shipping dock: Left side glows crimson with a wet cargo pallet, "Stateless LLM", and a bold "DENIED $0" stamp; Right side glows emerald/cyan with the same pallet overlaid with "Clause 8.2 | Page 3" badges, "Agent Memory", and a bold "APPROVED $48,500" stamp. Top headline in crisp bold white text: "Why Stateless Agents Lose $48K".
-```
+https://github.com/aadityaa0523/cargomem
+
+#Hindsight #AgentMemory #AIAgents
+
+## Submission checklist
+
+- [ ] Confirm each participant has downloaded and used [Band AI Desktop](https://www.band.ai/) as required in the problem statement. Describe the actual task completed. A workflow inspired by Band alone does not demonstrate desktop use.
+- [ ] Verify Hindsight live access. Prepare a live judge demo, documented GitHub repository and clear explanation of retain, recall and reflection. Check the published repository and assets while signed out.
+- [ ] Each member publishes their own English article and LinkedIn post. This kit contains one author’s draft. Keep event references and the forbidden event term out of both, including hashtags. Tag Code.in when publishing both.
+- [ ] Preserve the article visuals and the three required links to [Hindsight GitHub](https://github.com/vectorize-io/hindsight), [Hindsight documentation](https://hindsight.vectorize.io/) and [Vectorize agent memory](https://vectorize.io/what-is-agent-memory).
+- [ ] Include the project GitHub URL in each main social post. Add the public article URL and https://github.com/vectorize-io/hindsight in the first comment. Share the article as a Reddit link post in one permitted community from the guide, subject to its rules.
+- [ ] Upload one public 2–5 minute team video on YouTube with a thumbnail. Use at least 1080p screen recording with English voiceover, a brief introduction, the initial problem, a live retain/recall interaction and a takeaway. A talking head is optional.
+- [ ] Collect public URLs for the repository, video and every member’s article, LinkedIn post and Reddit link. Verify the organizer’s submission form, including any additional instructions.
